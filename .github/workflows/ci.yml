@@ -116,10 +116,22 @@ jobs:
       - name: Install dependencies cleanly
         run: npm ci
 
-      - name: Sync google-services.json if present
+      - name: Copy google-services.json to android/app
         run: |
           if [ -f google-services.json ]; then
-            cp google-services.json android/app/google-services.json
+            cp -f google-services.json android/app/google-services.json
+            echo "Copied root google-services.json -> android/app/google-services.json"
+            node -e '
+              const gs = JSON.parse(require("fs").readFileSync("android/app/google-services.json", "utf8"));
+              const clients = gs?.client?.[0]?.oauth_client || [];
+              const androidClients = clients.filter((c) => c.client_type === 1);
+              console.log("google-services.json oauth_client count:", clients.length, "android client_type=1 count:", androidClients.length);
+              if (androidClients.length === 0) {
+                console.log("NOTICE: google-services.json does not have a client_type=1 Android SHA-1 entry yet. Add the SHA-1 below in Firebase Console and re-download google-services.json.");
+              }
+            '
+          else
+            echo "WARNING: Root google-services.json not found."
           fi
 
       - name: Restore cached CI Android signing keystore
@@ -151,10 +163,13 @@ jobs:
           echo "QUICK KARYA ANDROID KEYSTORE FINGERPRINTS (ADD SHA-1 TO FIREBASE)"
           echo "Firebase Project : pacific-eye-42ts5"
           echo "Android Package  : com.quickkarya.app"
+          echo "Signing Config   : android/app/debug.keystore (used by debug & release)"
           echo "SHA-1            : ${SHA1_FP}"
           echo "SHA-256          : ${SHA256_FP}"
           echo "===================================================================="
           printf '%s\n' "$KEYSTORE_INFO"
+          chmod +x android/gradlew
+          (cd android && ./gradlew signingReport --no-daemon) || true
           {
             echo "### Quick Karya Android Signing Fingerprints"
             echo "- **Firebase Project:** \`pacific-eye-42ts5\`"
@@ -164,8 +179,6 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build Android APK with Gradle
-        env:
-          EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID }}
         run: |
           chmod +x android/gradlew
           cd android

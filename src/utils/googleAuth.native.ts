@@ -9,35 +9,24 @@ import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, type GoogleAuthResult } from '../firebase';
 
-let configuredWebClientId = '';
-
-const DEFAULT_GOOGLE_WEB_CLIENT_ID =
-  '149463790904-u3gf07vile2kskuvad69fu7b18utm6pb.apps.googleusercontent.com';
+let isNativeGoogleConfigured = false;
 
 export function getGoogleWebClientId(): string {
-  const envClientId =
-    typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID
-      ? String(process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID).trim()
-      : '';
-  return envClientId || String(firebaseConfig.oAuthClientId || '').trim() || DEFAULT_GOOGLE_WEB_CLIENT_ID;
+  return '149463790904-u3gf07vi1e2kskuvad69fu7b18utm6pb.apps.googleusercontent.com';
 }
 
 export function configureNativeGoogleSignIn(): void {
-  const webClientId = getGoogleWebClientId();
-  if (!webClientId || !webClientId.endsWith('.apps.googleusercontent.com')) {
-    return;
-  }
-  if (configuredWebClientId === webClientId) {
+  if (isNativeGoogleConfigured) {
     return;
   }
 
   try {
     GoogleSignin.configure({
-      webClientId,
+      webClientId: getGoogleWebClientId(),
       offlineAccess: false,
       scopes: ['profile', 'email']
     });
-    configuredWebClientId = webClientId;
+    isNativeGoogleConfigured = true;
   } catch (err) {
     console.warn('Native GoogleSignin.configure notice:', err);
   }
