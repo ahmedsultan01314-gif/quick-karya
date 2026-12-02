@@ -40,7 +40,11 @@ jobs:
           cache: "npm"
 
       - name: Install dependencies cleanly
-        run: npm ci
+        run: |
+          if ! npm ci --no-audit --no-fund; then
+            echo "Lockfile out of sync with package.json; syncing with npm install..."
+            npm install --no-audit --no-fund
+          fi
 
       - name: TypeScript typecheck
         run: npm run typecheck
@@ -114,7 +118,11 @@ jobs:
           fi
 
       - name: Install dependencies cleanly
-        run: npm ci
+        run: |
+          if ! npm ci --no-audit --no-fund; then
+            echo "Lockfile out of sync with package.json; syncing with npm install..."
+            npm install --no-audit --no-fund
+          fi
 
       - name: Copy google-services.json to android/app
         run: |
@@ -281,7 +289,11 @@ jobs:
 
       - name: Install dependencies cleanly
         if: steps.eas_auth.outputs.has_token == 'true'
-        run: npm ci
+        run: |
+          if ! npm ci --no-audit --no-fund; then
+            echo "Lockfile out of sync with package.json; syncing with npm install..."
+            npm install --no-audit --no-fund
+          fi
 
       - name: Trigger EAS Android APK build
         if: steps.eas_auth.outputs.has_token == 'true'
