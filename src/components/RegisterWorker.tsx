@@ -23,41 +23,68 @@ import {
   Navigation,
   Loader2,
   Check,
-  Crop
+  Crop,
+  Image as ImageIcon,
+  Plus,
+  Trash2
 } from 'lucide-react';
 import { triggerRegistrationNotification } from '../utils/notifications';
 import { PhotoCropModal } from './PhotoCropModal';
+import { compressPortfolioImageFile } from '../utils/imageResize';
+import { sanitizeWorkPhotos, saveWorkerToCloud } from '../firebase';
 
 interface RegisterWorkerProps {
   userLocation: UserLocation;
   onRequestGps: () => void;
   onWorkerRegistered: (worker: WorkerProfile) => void;
   onGoToWorkers: () => void;
+  existingWorker?: WorkerProfile | null;
 }
-
-
 
 export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
   userLocation,
   onRequestGps,
   onWorkerRegistered,
-  onGoToWorkers
+  onGoToWorkers,
+  existingWorker = null
 }) => {
-  const [name, setName] = useState('');
-  const [category, setCategory] = useState<ServiceCategory>('Plumber');
-  const [subRole, setSubRole] = useState<string>('');
-  const [experience, setExperience] = useState('4');
+  const [name, setName] = useState(existingWorker?.name || '');
+  const [category, setCategory] = useState<ServiceCategory>(existingWorker?.category || 'Plumber');
+  const [subRole, setSubRole] = useState<string>(existingWorker?.subRole || '');
+  const [experience, setExperience] = useState(
+    existingWorker?.experience !== undefined ? String(existingWorker.experience) : '4'
+  );
 
   // Contact and Location
-  const [phone, setPhone] = useState('');
-  const [state, setState] = useState(userLocation.state || 'Tripura');
-  const [city, setCity] = useState(userLocation.city || 'Agartala');
-  const [pincode, setPincode] = useState(userLocation.pincode || '799001');
-  const [photo, setPhoto] = useState<string>('');
+  const [phone, setPhone] = useState(
+    existingWorker?.phone ? existingWorker.phone.replace(/[^0-9]/g, '').slice(-10) : ''
+  );
+  const [state, setState] = useState(existingWorker?.state || userLocation.state || 'Tripura');
+  const [city, setCity] = useState(existingWorker?.city || userLocation.city || 'Agartala');
+  const [pincode, setPincode] = useState(existingWorker?.pincode || userLocation.pincode || '799001');
+  const [photo, setPhoto] = useState<string>(existingWorker?.photo || '');
+  const [workPhotos, setWorkPhotos] = useState<string[]>(() =>
+    sanitizeWorkPhotos(existingWorker?.workPhotos)
+  );
+  const [portfolioUploading, setPortfolioUploading] = useState(false);
+  const [lightboxPhotoUri, setLightboxPhotoUri] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  // Auto-fill from authenticated user session
+  // Sync form when switching to Edit Artisan mode or from authenticated user session
   useEffect(() => {
+    if (existingWorker) {
+      setName(existingWorker.name || '');
+      setCategory(existingWorker.category || 'Plumber');
+      setSubRole(existingWorker.subRole || '');
+      setExperience(String(existingWorker.experience ?? 4));
+      setPhone(existingWorker.phone ? existingWorker.phone.replace(/[^0-9]/g, '').slice(-10) : '');
+      if (existingWorker.state) setState(existingWorker.state);
+      if (existingWorker.city) setCity(existingWorker.city);
+      if (existingWorker.pincode) setPincode(existingWorker.pincode);
+      setPhoto(existingWorker.photo || existingWorker.avatar || '');
+      setWorkPhotos(sanitizeWorkPhotos(existingWorker.workPhotos));
+      return;
+    }
     try {
       const stored = localStorage.getItem('quick_karya_user');
       if (stored) {
@@ -72,7 +99,7 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
         }
       }
     } catch {}
-  }, []);
+  }, [existingWorker]);
 
   // Dynamic City combo-box & GPS auto-detection states
   const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
@@ -144,6 +171,7 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
   };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const portfolioInputRef = useRef<HTMLInputElement>(null);
   const categoryScrollRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -151,6 +179,46 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
 
   const [isCropModalOpen, setIsCropModalOpen] = useState(false);
   const [cropModalSrc, setCropModalSrc] = useState<string | null>(null);
+
+  const handleWorkPhotosChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files: File[] = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    const remainingSlots = 6 - workPhotos.length;
+    if (remainingSlots <= 0) {
+      setError('You can upload up to 6 work portfolio photos.');
+      return;
+    }
+
+    setPortfolioUploading(true);
+    setError(null);
+    try {
+      const nextPhotos = [...workPhotos];
+      for (const file of files.slice(0, remainingSlots)) {
+        const compressed = await compressPortfolioImageFile(file);
+        if (compressed.length > 190000) {
+          setError('One of the selected photos could not be compressed under 190KB.');
+          continue;
+        }
+        const totalChars = nextPhotos.reduce((sum, p) => sum + p.length, 0) + compressed.length;
+        if (totalChars > 750000) {
+          setError('Portfolio storage limit reached. Please remove an older photo first.');
+          break;
+        }
+        nextPhotos.push(compressed);
+      }
+      setWorkPhotos(nextPhotos);
+    } catch (err: any) {
+      setError(err?.message || 'Could not process selected work photo.');
+    } finally {
+      setPortfolioUploading(false);
+    }
+  };
+
+  const handleRemoveWorkPhoto = (index: number) => {
+    setWorkPhotos((prev) => prev.filter((_, idx) => idx !== index));
+  };
 
   // Image processing: open interactive crop and adjustment modal
   const processImageFile = (file: File) => {
@@ -247,7 +315,9 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
             : 'Private Car Driver (Family, Outstation, Local Trips)'
           : undefined;
 
+      const cleanWorkPhotos = sanitizeWorkPhotos(workPhotos);
       const payload = {
+        id: existingWorker?.id,
         name: name.trim(),
         category,
         subRole: subRole ? subRole.trim() : undefined,
@@ -262,8 +332,9 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
         latitude: userLocation.latitude,
         longitude: userLocation.longitude,
         photo: photo || undefined,
+        workPhotos: cleanWorkPhotos,
         userId: currentUserId,
-        workerId: currentWorkerId
+        workerId: existingWorker?.workerId || currentWorkerId
       };
 
       const res = await fetch(getApiUrl('/api/workers'), {
@@ -278,8 +349,13 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
       }
 
       const data = await res.json();
-      setSuccessWorker(data.worker);
-      onWorkerRegistered(data.worker);
+      const savedWorker: WorkerProfile = {
+        ...data.worker,
+        workPhotos: sanitizeWorkPhotos(data.worker?.workPhotos ?? cleanWorkPhotos)
+      };
+      await saveWorkerToCloud(savedWorker).catch(() => {});
+      setSuccessWorker(savedWorker);
+      onWorkerRegistered(savedWorker);
 
       // Keep user profile in sync with new name & worker ID
       try {
@@ -389,6 +465,7 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
                 setName('');
                 setPhone('');
                 setPhoto('');
+                setWorkPhotos([]);
               }}
               className="w-full py-2.5 px-4 text-[#001F3F] hover:bg-amber-50 rounded-xl text-xs font-semibold cursor-pointer transition-colors"
             >
@@ -411,7 +488,9 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
         >
           ‹ Directory
         </button>
-        <h2 className="text-sm font-bold text-white tracking-wide">Register Artisan</h2>
+        <h2 className="text-sm font-bold text-white tracking-wide">
+          {existingWorker ? 'Edit Artisan Profile' : 'Register Artisan'}
+        </h2>
         <button
           type="button"
           onClick={() => {
@@ -925,6 +1004,77 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
           />
         </div>
 
+        {/* Work Photos / Portfolio Upload Section */}
+        <div className="pt-2 border-t border-gray-100 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+              <ImageIcon className="w-3.5 h-3.5 text-[#FFA500]" />
+              <span>Work Photos / Portfolio ({workPhotos.length}/6)</span>
+            </label>
+            <button
+              type="button"
+              disabled={portfolioUploading || workPhotos.length >= 6}
+              onClick={() => portfolioInputRef.current?.click()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#001F3F] hover:bg-[#002d5c] text-[#FFD700] text-[11px] font-bold cursor-pointer disabled:opacity-50"
+            >
+              {portfolioUploading ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Plus className="w-3 h-3" />
+              )}
+              <span>{portfolioUploading ? 'Adding...' : 'Add Work Photos'}</span>
+            </button>
+          </div>
+
+          <input
+            ref={portfolioInputRef}
+            id="reg-input-work-photos"
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={handleWorkPhotosChange}
+            className="hidden"
+          />
+
+          {workPhotos.length === 0 ? (
+            <div
+              onClick={() => portfolioInputRef.current?.click()}
+              className="p-4 rounded-xl border border-dashed border-gray-300 bg-gray-50/70 text-center cursor-pointer hover:border-[#FFA500] hover:bg-amber-50/30 transition-all"
+            >
+              <p className="text-xs font-semibold text-gray-600">
+                No work photos added yet
+              </p>
+              <p className="text-[11px] text-gray-400 mt-0.5">
+                Upload photos of completed work so customers can view your craft before calling.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2">
+              {workPhotos.map((uri, idx) => (
+                <div
+                  key={`${uri.slice(0, 24)}-${idx}`}
+                  className="relative aspect-square rounded-xl overflow-hidden border border-amber-300 bg-gray-100 group"
+                >
+                  <img
+                    src={uri}
+                    alt={`Work sample ${idx + 1}`}
+                    onClick={() => setLightboxPhotoUri(uri)}
+                    className="w-full h-full object-cover cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveWorkPhoto(idx)}
+                    className="absolute top-1 right-1 p-1 rounded-full bg-black/70 hover:bg-red-600 text-white cursor-pointer shadow-xs"
+                    title="Remove photo"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* Submit Button */}
         <div className="pt-2">
           <button
@@ -938,12 +1088,34 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
             ) : (
               <>
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Publish Free Profile</span>
+                <span>{existingWorker ? 'Update Artisan Profile' : 'Publish Free Profile'}</span>
               </>
             )}
           </button>
         </div>
       </form>
+
+      {/* Lightbox Preview Modal */}
+      {lightboxPhotoUri && (
+        <div
+          onClick={() => setLightboxPhotoUri(null)}
+          className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxPhotoUri(null)}
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxPhotoUri}
+            alt="Work sample preview"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[85vh] rounded-2xl object-contain border border-[#FFA500]/50"
+          />
+        </div>
+      )}
 
       {/* Interactive Photo Crop & Adjustment Tool Modal */}
       <PhotoCropModal

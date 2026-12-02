@@ -24,11 +24,13 @@ import {
 interface CategoriesViewProps {
   onSelectCategory: (category: ServiceCategory) => void;
   workers: WorkerProfile[];
+  areaLabel?: string;
 }
 
 export const CategoriesView: React.FC<CategoriesViewProps> = ({
   onSelectCategory,
-  workers
+  workers,
+  areaLabel
 }) => {
   const getIcon = (iconName: string) => {
     switch (iconName) {
@@ -83,7 +85,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
         <div className="absolute -right-6 -bottom-6 w-28 h-28 bg-amber-500/20 rounded-full blur-xl pointer-events-none" />
         <h2 className="text-lg font-bold">Service Categories</h2>
         <p className="text-xs text-amber-300 mt-0.5">
-          Browse verified local trades &amp; artisans with direct phone contacts
+          Browse verified local trades &amp; artisans{areaLabel ? ` in ${areaLabel}` : ''} with direct phone contacts
         </p>
       </div>
 

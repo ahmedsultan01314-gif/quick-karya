@@ -134,3 +134,13 @@ export const CATEGORY_SUB_ROLES: Partial<Record<ServiceCategory, string[]>> = {
   'Hotel Staff': ['Receptionist', 'Housekeeping', 'Helper'],
   'Restaurant Staff': ['Waiter', 'Chef/Cook', 'Helper']
 };
+
+export const VALID_SERVICE_CATEGORIES = new Set<string>(
+  CATEGORIES.map((c) => c.name)
+);
+
+export const ORDERED_CATEGORIES: CategoryInfo[] = [
+  ...CATEGORIES.filter((c) => c.name === 'Emergency Highway Assistance'),
+  ...CATEGORIES.filter((c) => c.name !== 'Emergency Highway Assistance')
+];
+

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { WorkerProfile, ServiceCategory, DriverSubCategory } from '../types';
+import { WorkerProfile, ServiceCategory, DriverSubCategory, UserLocation } from '../types';
 import { WorkerCard } from './WorkerCard';
-import { CATEGORIES } from '../data/categories';
+import { ORDERED_CATEGORIES } from '../data/categories';
 import { getDriverSubCategory } from '../utils/pricing';
 import {
   Filter,
@@ -28,6 +28,9 @@ interface WorkerListProps {
   workers: WorkerProfile[];
   selectedCategory: ServiceCategory | 'All';
   onSelectCategory: (category: ServiceCategory | 'All') => void;
+  searchQuery?: string;
+  onClearSearch?: () => void;
+  userLocation?: UserLocation;
   onCallNow: (worker: WorkerProfile) => void;
   onOpenRating?: (worker: WorkerProfile) => void;
   onOpenDetails?: (worker: WorkerProfile) => void;
@@ -41,6 +44,9 @@ export const WorkerList: React.FC<WorkerListProps> = ({
   workers,
   selectedCategory,
   onSelectCategory,
+  searchQuery = '',
+  onClearSearch,
+  userLocation,
   onCallNow,
   onOpenRating,
   onOpenDetails,
@@ -53,6 +59,8 @@ export const WorkerList: React.FC<WorkerListProps> = ({
 
   const getCategoryIcon = (catName: string) => {
     switch (catName) {
+      case 'Emergency Highway Assistance':
+        return <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />;
       case 'Plumber':
         return <Wrench className="w-3.5 h-3.5 shrink-0" />;
       case 'Electrician':
@@ -84,7 +92,15 @@ export const WorkerList: React.FC<WorkerListProps> = ({
     }
   };
 
-  // Compute counts for driver sub-categories
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const areaLabel = userLocation?.city
+    ? `${userLocation.city}${userLocation.state ? `, ${userLocation.state}` : ''}`
+    : 'your selected area';
+
+  const getCategoryCount = (catName: ServiceCategory) =>
+    workers.filter((w) => w.category === catName).length;
+
+  // Compute counts for driver sub-categories (area-scoped registered drivers only)
   const driverWorkers = workers.filter((w) => w.category === 'Driver');
   const personalDriversCount = driverWorkers.filter(
     (w) => getDriverSubCategory(w.vehicleType, w.subRole) === 'personal'
@@ -96,11 +112,28 @@ export const WorkerList: React.FC<WorkerListProps> = ({
     (w) => getDriverSubCategory(w.vehicleType, w.subRole) === 'heavy'
   ).length;
 
-  // Active display workers filtered by driver subcategory when applicable
+  // Filter area-scoped registered workers by category, driver sub-category, and search keyword
   const displayWorkers = workers.filter((worker) => {
+    if (selectedCategory !== 'All' && worker.category !== selectedCategory) {
+      return false;
+    }
     if (selectedCategory === 'Driver' && driverSubFilter !== 'all') {
       const sub = getDriverSubCategory(worker.vehicleType, worker.subRole);
-      return sub === driverSubFilter;
+      if (sub !== driverSubFilter) return false;
+    }
+    if (trimmedQuery) {
+      const matchesSearch =
+        worker.name.toLowerCase().includes(trimmedQuery) ||
+        worker.category.toLowerCase().includes(trimmedQuery) ||
+        worker.city.toLowerCase().includes(trimmedQuery) ||
+        (worker.state && worker.state.toLowerCase().includes(trimmedQuery)) ||
+        worker.pincode.includes(trimmedQuery) ||
+        (worker.workerId && worker.workerId.toLowerCase().includes(trimmedQuery)) ||
+        (worker.subRole && worker.subRole.toLowerCase().includes(trimmedQuery)) ||
+        (worker.vehicleType && worker.vehicleType.toLowerCase().includes(trimmedQuery)) ||
+        (worker.skills && worker.skills.some((s) => s.toLowerCase().includes(trimmedQuery))) ||
+        (worker.languages && worker.languages.some((l) => l.toLowerCase().includes(trimmedQuery)));
+      if (!matchesSearch) return false;
     }
     return true;
   });
@@ -114,10 +147,10 @@ export const WorkerList: React.FC<WorkerListProps> = ({
             <Filter className="w-3.5 h-3.5 text-[#001F3F]" />
             Category Filter
           </span>
-          {selectedCategory !== 'All' && (
+          {(selectedCategory !== 'All' || trimmedQuery.length > 0) && (
             <button
               onClick={() => {
-                onSelectCategory('All');
+                onResetFilters();
                 setDriverSubFilter('all');
               }}
               className="text-[11px] text-[#001F3F] hover:text-[#001F3F] font-semibold cursor-pointer"
@@ -128,7 +161,7 @@ export const WorkerList: React.FC<WorkerListProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-          {/* All chip */}
+          {/* All Trades pill (area-scoped registered providers only) */}
           <button
             id="cat-chip-all"
             onClick={() => {
@@ -144,44 +177,35 @@ export const WorkerList: React.FC<WorkerListProps> = ({
             All Trades ({workers.length})
           </button>
 
-          {/* Emergency Highway Assistance Highlighted Chip */}
-          <button
-            id="cat-chip-emergency-highway"
-            onClick={() => {
-              onSelectCategory('Emergency Highway Assistance');
-              setDriverSubFilter('all');
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer flex items-center gap-1 ${
-              selectedCategory === 'Emergency Highway Assistance'
-                ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-[#001F3F] font-black shadow-sm border border-amber-400 ring-2 ring-amber-400/40'
-                : 'bg-[#FFF9E6] border border-[#FFE082] text-gray-900 hover:bg-[#FFF3CD]'
-            }`}
-          >
-            <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
-            <span>Emergency Highway Assistance</span>
-          </button>
-
-          {/* Standard trade categories */}
-          {CATEGORIES.filter((c) => c.name !== 'Emergency Highway Assistance').map(
-            (cat) => (
+          {ORDERED_CATEGORIES.map((cat) => {
+            const count = getCategoryCount(cat.name);
+            const isSelected = selectedCategory === cat.name;
+            const isEmergency = cat.name === 'Emergency Highway Assistance';
+            return (
               <button
                 key={cat.id}
-                id={`cat-chip-${cat.name.toLowerCase().replace(/[^a-z0-9]/g, '-')}`}
+                id={
+                  isEmergency
+                    ? 'cat-chip-emergency-highway'
+                    : `cat-chip-${cat.name.toLowerCase().replace(/[^a-z0-9]/g, '-')}`
+                }
                 onClick={() => {
                   onSelectCategory(cat.name);
                   if (cat.name !== 'Driver') setDriverSubFilter('all');
                 }}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ${
-                  selectedCategory === cat.name
-                    ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-[#001F3F] font-black shadow-sm border border-amber-400 ring-1 ring-amber-500/50'
+                  isSelected
+                    ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-[#001F3F] font-black shadow-sm border border-amber-400 ring-2 ring-amber-400/40'
                     : 'bg-[#FFF9E6] border border-[#FFE082] text-gray-900 hover:bg-[#FFF3CD]'
                 }`}
               >
                 {getCategoryIcon(cat.name)}
-                <span>{cat.name}</span>
+                <span>
+                  {cat.name} ({count})
+                </span>
               </button>
-            )
-          )}
+            );
+          })}
         </div>
       </div>
 
@@ -315,7 +339,12 @@ export const WorkerList: React.FC<WorkerListProps> = ({
 
       {/* Workers List */}
       {!isLoading && displayWorkers.length > 0 && (
-        <div className="space-y-3">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-1 text-[11px]">
+            <span className="font-bold text-[#001F3F] uppercase tracking-wide">
+              {selectedCategory === 'All' ? 'Nearby Registered Artisans' : selectedCategory} ({displayWorkers.length}) • {areaLabel}
+            </span>
+          </div>
           {displayWorkers.map((worker) => (
             <WorkerCard
               key={worker.id}
@@ -346,10 +375,10 @@ export const WorkerList: React.FC<WorkerListProps> = ({
             </h3>
             <p className="text-xs text-gray-500 mt-1 max-w-xs mx-auto">
               {selectedCategory === 'Driver' && driverSubFilter !== 'all'
-                ? 'No drivers found under this specific specialization. Try switching to "All Drivers".'
+                ? 'No drivers found under this specific specialization in your area. Try switching to "All Drivers".'
                 : selectedCategory === 'All'
-                ? 'No service providers found matching your current area filter. 100% verified genuine worker listings only.'
-                : `Currently 0 registered service providers found in ${selectedCategory}. Zero fake or dummy profiles.`}
+                ? `No registered service providers found matching your search or area filter in ${areaLabel}. Only verified artisans are listed.`
+                : `Currently 0 registered service providers found in ${selectedCategory} for ${areaLabel}. Only verified artisans are listed.`}
             </p>
           </div>
 
@@ -363,12 +392,18 @@ export const WorkerList: React.FC<WorkerListProps> = ({
               </button>
             ) : (
               <>
-                <button
-                  onClick={onResetFilters}
-                  className="w-full sm:w-auto px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold rounded-xl cursor-pointer"
-                >
-                  Reset Filters
-                </button>
+                {(selectedCategory !== 'All' || trimmedQuery.length > 0) && (
+                  <button
+                    onClick={() => {
+                      setDriverSubFilter('all');
+                      if (onClearSearch) onClearSearch();
+                      onResetFilters();
+                    }}
+                    className="w-full sm:w-auto px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold rounded-xl cursor-pointer"
+                  >
+                    Reset Filters
+                  </button>
+                )}
                 <button
                   onClick={onGoToRegister}
                   className="w-full sm:w-auto px-4 py-2 bg-[#001F3F] hover:bg-[#002d5c] text-white text-xs font-semibold rounded-xl cursor-pointer shadow-xs"

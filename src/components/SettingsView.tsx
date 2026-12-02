@@ -10,16 +10,16 @@ import {
   LogOut,
   Info,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Check,
   User,
   Radio,
   Sliders,
   Phone,
   PhoneCall,
-  MessageSquare,
   Trash2,
   Clock,
-  ShieldAlert,
   Share2,
   ExternalLink
 } from 'lucide-react';
@@ -38,6 +38,8 @@ interface SettingsViewProps {
   onDeleteAccount?: () => Promise<void> | void;
   onDone: () => void;
   onRefreshDirectory?: () => void;
+  hasActiveWorkerProfile?: boolean;
+  activeWorkerId?: string;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -47,7 +49,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onLogout,
   onDeleteAccount,
   onDone,
-  onRefreshDirectory
+  onRefreshDirectory,
+  hasActiveWorkerProfile = false,
+  activeWorkerId
 }) => {
   const [pushNotifs, setPushNotifs] = useState(true);
   const [callAlerts, setCallAlerts] = useState(true);
@@ -58,7 +62,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [shareCopied, setShareCopied] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [isCallHistoryExpanded, setIsCallHistoryExpanded] = useState(false);
   const [callHistory, setCallHistory] = useState<CallLogRecord[]>(() => getCallHistory());
+
+  const customerIdSeed = user?.id || user?.email || user?.phone || '799001';
+  const customerAccountId = `QK-CUST-${Math.abs(
+    customerIdSeed.split('').reduce((a, b) => a + b.charCodeAt(0), 10000)
+  )}`;
+  const resolvedWorkerId = activeWorkerId || user?.workerId;
 
   const SHARE_APP_URL = 'https://ais-pre-hpm4hugeyt2slmwiro2zk5-94418484178.asia-southeast1.run.app';
   const SHARE_APP_MESSAGE = `Check out Quick Karya — Direct Artisan Call Directory for Plumbers, Electricians, Drivers & Local Workers near you: ${SHARE_APP_URL}`;
@@ -137,11 +148,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="space-y-4 pb-20">
-      {/* Instagram-Style Header with Done Button */}
+      {/* Top Settings Header (No Done Button) */}
       <div className="bg-[#001933] border-b border-[#FFA500]/30 px-4 py-3 flex items-center justify-between sticky top-0 z-30 shadow-md">
         <button
           onClick={onDone}
-          className="text-amber-400 font-semibold text-sm hover:text-amber-300 transition-colors cursor-pointer"
+          className="text-amber-400 font-semibold text-sm hover:text-amber-300 transition-colors cursor-pointer w-14 text-left"
         >
           ‹ Home
         </button>
@@ -149,12 +160,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Settings className="w-4 h-4 text-[#FFA500]" />
           Settings & Preferences
         </h2>
-        <button
-          onClick={onDone}
-          className="bg-[#FFA500] hover:bg-[#FF8C00] active:scale-95 text-[#001F3F] font-black text-xs px-4 py-1.5 rounded-full shadow-md transition-all cursor-pointer"
-        >
-          Done
-        </button>
+        <div className="w-14" />
       </div>
 
       <div className="px-3 space-y-4 max-w-md mx-auto">
@@ -187,39 +193,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <p className="text-xs text-gray-500 truncate mt-0.5">
                 {user?.email || user?.phone || 'Direct Artisan Contact'}
               </p>
-              <div className="flex items-center gap-1.5 mt-1.5">
+              <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#001F3F] text-amber-300 uppercase tracking-wide">
-                  {user?.role === 'worker' ? 'Artisan / Worker' : 'Customer Account'}
+                  {hasActiveWorkerProfile ? 'Artisan / Worker' : 'Customer Account'}
                 </span>
-                {user?.workerId && (
-                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-amber-50 text-[#001F3F] border border-amber-300">
-                    ID: {user.workerId}
-                  </span>
-                )}
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-amber-50 text-[#001F3F] border border-amber-300">
+                  {hasActiveWorkerProfile && resolvedWorkerId
+                    ? `ID: ${resolvedWorkerId}`
+                    : `CUSTOMER ID: ${customerAccountId}`}
+                </span>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Worker Call History / Recent Calls Section */}
-        <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-xs space-y-3">
-          <div className="flex items-center justify-between border-b border-gray-100 pb-2">
-            <div className="flex items-center gap-2">
+        {/* Collapsible Worker Call History Accordion (Collapsed by Default) */}
+        <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+          <button
+            type="button"
+            id="settings-call-history-toggle"
+            onClick={() => setIsCallHistoryExpanded((prev) => !prev)}
+            className="w-full p-3.5 flex items-center justify-between bg-[#001F3F] hover:bg-[#002b54] text-white transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2 text-xs font-bold">
               <PhoneCall className="w-4 h-4 text-[#FFA500]" />
-              <h4 className="font-bold text-gray-900 text-xs uppercase tracking-wider">
-                Worker Call History ({callHistory.length})
-              </h4>
-            </div>
-            {callHistory.length > 0 && (
-              <button
-                type="button"
-                onClick={handleClearAllLogs}
-                className="text-[11px] font-bold text-red-600 hover:text-red-700 cursor-pointer"
-              >
-                Clear History
-              </button>
+              <span>
+                Call History ({callHistory.length}) - {isCallHistoryExpanded ? 'Hide' : 'View'}
+              </span>
+            </span>
+            {isCallHistoryExpanded ? (
+              <ChevronUp className="w-4 h-4 text-[#FFD700]" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-[#FFD700]" />
             )}
-          </div>
+          </button>
+
+          {isCallHistoryExpanded && (
+            <div className="p-4 space-y-3 border-t border-gray-200">
+              <div className="flex items-center justify-between border-b border-gray-100 pb-2">
+                <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">
+                  Recent Calls &amp; Inquiries
+                </span>
+                {callHistory.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearAllLogs}
+                    className="text-[11px] font-bold text-red-600 hover:text-red-700 cursor-pointer"
+                  >
+                    Clear History
+                  </button>
+                )}
+              </div>
 
           {callHistory.length === 0 ? (
             <div className="py-6 text-center border border-dashed border-gray-200 rounded-xl space-y-1">
@@ -318,6 +342,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 );
               })}
+            </div>
+          )}
             </div>
           )}
         </div>
@@ -467,14 +493,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <a
               id="settings-instagram-link"
-              href="https://www.instagram.com/quickkarya/"
+              href="https://www.instagram.com/quickkarya"
               target="_blank"
               rel="noopener noreferrer"
               className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#001F3F] to-[#0B192C] hover:opacity-95 border border-[#FFA500]/40 text-xs font-bold text-white flex items-center justify-between cursor-pointer transition-all"
             >
               <span className="flex items-center gap-2">
-                <span className="w-5 h-5 rounded-md bg-gradient-to-tr from-[#f58529] via-[#dd2a7b] to-[#8134af] flex items-center justify-center text-[11px] font-black text-white shadow-xs">
-                  IG
+                <span className="w-5 h-5 rounded-md bg-gradient-to-tr from-[#f58529] via-[#dd2a7b] to-[#8134af] flex items-center justify-center text-white shadow-xs shrink-0">
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="w-3.5 h-3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="2" y="2" width="20" height="20" rx="5" ry="5" />
+                    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+                    <line x1="17.5" y1="6.5" x2="17.51" y2="6.5" />
+                  </svg>
                 </span>
                 <span>Follow Instagram @quickkarya</span>
               </span>

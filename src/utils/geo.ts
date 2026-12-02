@@ -63,3 +63,143 @@ export function lookupCityCoords(query: string): CityCoord | null {
   );
   return match || null;
 }
+
+export interface AreaScopeTarget {
+  city?: string;
+  state?: string;
+  pincode?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  isLiveGps?: boolean;
+}
+
+function isValidCoord(lat: unknown, lng: unknown): lat is number {
+  return (
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    isFinite(lat) &&
+    isFinite(lng) &&
+    lat !== 0 &&
+    lng !== 0
+  );
+}
+
+const GENERIC_AREA_NAMES = new Set([
+  'current location',
+  'current area',
+  'select area',
+  'your area',
+  'unknown',
+  'india'
+]);
+
+/**
+ * Determine whether a registered worker belongs to the selected location/area
+ * (matching city/state/pincode or within local GPS proximity radius).
+ */
+export function isWorkerInSelectedArea(
+  worker: {
+    city?: string;
+    state?: string;
+    pincode?: string;
+    latitude?: number | null;
+    longitude?: number | null;
+  },
+  area?: AreaScopeTarget | null
+): boolean {
+  if (!area) return true;
+
+  const rawCity = (area.city || '').trim().toLowerCase();
+  const areaCity = rawCity && !GENERIC_AREA_NAMES.has(rawCity) ? rawCity : '';
+  const areaState = (area.state || '').trim().toLowerCase();
+  const areaPin = (area.pincode || '').trim();
+
+  const wCity = (worker.city || '').trim().toLowerCase();
+  const wState = (worker.state || '').trim().toLowerCase();
+  const wPin = (worker.pincode || '').trim();
+
+  if (!areaCity && !areaState && !areaPin && !isValidCoord(area.latitude, area.longitude)) {
+    return true;
+  }
+
+  // 1. Direct City / Town / State / Pincode prefix match
+  if (areaCity) {
+    if (
+      (wCity && (wCity.includes(areaCity) || areaCity.includes(wCity))) ||
+      (wState && (wState === areaCity || wState.includes(areaCity)))
+    ) {
+      return true;
+    }
+  }
+
+  if (areaPin.length >= 3 && wPin.length >= 3 && wPin.slice(0, 3) === areaPin.slice(0, 3)) {
+    return true;
+  }
+
+  // 2. Proximity radius check only when worker has explicit coordinates
+  if (
+    isValidCoord(area.latitude, area.longitude) &&
+    isValidCoord(worker.latitude, worker.longitude)
+  ) {
+    const dist = calculateDistanceKm(
+      area.latitude,
+      area.longitude,
+      worker.latitude,
+      worker.longitude
+    );
+    const radiusKm = area.isLiveGps ? 60 : 50;
+    if (dist <= radiusKm) {
+      return true;
+    }
+  }
+
+  // 3. Fallback when live GPS only resolved a state (no matching city/coords)
+  if (area.isLiveGps && !areaCity && areaState && wState && wState === areaState) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Scope a list of registered workers to the selected area, compute distanceKm,
+ * and sort nearest-first (or rating-first if coordinates unavailable).
+ */
+export function scopeWorkersByArea<
+  T extends {
+    city?: string;
+    state?: string;
+    pincode?: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    rating?: number;
+    reviewCount?: number;
+    distanceKm?: number;
+  }
+>(workers: T[], area?: AreaScopeTarget | null): T[] {
+  const hasAreaCoords = Boolean(area && isValidCoord(area.latitude, area.longitude));
+
+  return workers
+    .filter((w) => isWorkerInSelectedArea(w, area))
+    .map((w) => {
+      if (hasAreaCoords && isValidCoord(w.latitude, w.longitude)) {
+        return {
+          ...w,
+          distanceKm: calculateDistanceKm(
+            area!.latitude!,
+            area!.longitude!,
+            w.latitude,
+            w.longitude
+          )
+        };
+      }
+      return w;
+    })
+    .sort((a, b) => {
+      if (typeof a.distanceKm === 'number' && typeof b.distanceKm === 'number') {
+        return a.distanceKm - b.distanceKm;
+      }
+      return (b.rating || 0) - (a.rating || 0) || (b.reviewCount || 0) - (a.reviewCount || 0);
+    });
+}
+

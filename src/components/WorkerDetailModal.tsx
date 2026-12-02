@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { WorkerProfile, WorkerReview } from '../types';
-import { Star, Phone, MapPin, Briefcase, Award, ShieldCheck, X, Clock, MessageSquare } from 'lucide-react';
-import { fetchReviewsForWorker } from '../firebase';
+import { Star, Phone, MapPin, Briefcase, ShieldCheck, X, MessageSquare, Image as ImageIcon } from 'lucide-react';
+import { fetchReviewsForWorker, sanitizeWorkPhotos } from '../firebase';
 
 interface WorkerDetailModalProps {
   worker: WorkerProfile | null;
@@ -20,6 +20,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
 }) => {
   const [reviews, setReviews] = useState<WorkerReview[]>([]);
   const [loadingReviews, setLoadingReviews] = useState<boolean>(false);
+  const [lightboxPhotoUri, setLightboxPhotoUri] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen && worker) {
@@ -28,10 +29,14 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         .then((data) => setReviews(data))
         .catch(() => setReviews([]))
         .finally(() => setLoadingReviews(false));
+    } else {
+      setLightboxPhotoUri(null);
     }
   }, [isOpen, worker]);
 
   if (!isOpen || !worker) return null;
+
+  const portfolioPhotos = sanitizeWorkPhotos(worker.workPhotos);
 
   const initials = worker.name
     .split(' ')
@@ -165,6 +170,45 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
             </div>
           )}
 
+          {/* Work Photos / Portfolio Gallery */}
+          <div className="pt-2 border-t border-[#0a2e5c]">
+            <div className="flex items-center justify-between mb-2">
+              <h4 className="text-sm font-bold text-white flex items-center gap-1.5">
+                <ImageIcon className="w-4 h-4 text-[#FFA500]" />
+                <span>Work Photos / Portfolio ({portfolioPhotos.length})</span>
+              </h4>
+              {portfolioPhotos.length > 0 && (
+                <span className="text-[10px] text-amber-300 font-medium">Tap photo to enlarge</span>
+              )}
+            </div>
+
+            {portfolioPhotos.length === 0 ? (
+              <div className="p-3.5 bg-[#001428] rounded-2xl border border-dashed border-[#1e4d8c] text-center">
+                <p className="text-xs text-slate-300 font-medium">
+                  No work photos uploaded yet by this artisan.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                {portfolioPhotos.map((uri, idx) => (
+                  <button
+                    key={`${uri.slice(0, 24)}-${idx}`}
+                    type="button"
+                    onClick={() => setLightboxPhotoUri(uri)}
+                    className="aspect-square rounded-xl overflow-hidden border border-[#FFA500]/50 bg-[#001428] hover:border-[#FFD700] transition-all cursor-pointer group"
+                    title="View full-size photo"
+                  >
+                    <img
+                      src={uri}
+                      alt={`${worker.name} work sample ${idx + 1}`}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Customer Reviews Section */}
           <div className="pt-2 border-t border-[#0a2e5c]">
             <div className="flex items-center justify-between mb-3">
@@ -249,6 +293,30 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Full-Size Portfolio Lightbox Overlay */}
+      {lightboxPhotoUri && (
+        <div
+          id="portfolio-lightbox-overlay"
+          onClick={() => setLightboxPhotoUri(null)}
+          className="fixed inset-0 z-[60] bg-black/95 flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxPhotoUri(null)}
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+            aria-label="Close full-size image"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxPhotoUri}
+            alt="Full size artisan work photo"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[85vh] rounded-2xl object-contain border border-[#FFA500]/50 shadow-2xl"
+          />
+        </div>
+      )}
     </div>
   );
 };

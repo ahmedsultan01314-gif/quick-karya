@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   Platform,
   View,
@@ -31,7 +31,7 @@ const StatusBar = ExpoStatusBar as React.ComponentType<{
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
-import { CATEGORIES, CATEGORY_SUB_ROLES } from './src/data/categories';
+import { CATEGORIES, ORDERED_CATEGORIES, CATEGORY_SUB_ROLES } from './src/data/categories';
 import {
   INDIAN_STATES,
   STATE_CITIES,
@@ -71,7 +71,8 @@ import {
   signInWithEmail,
   signUpWithEmail,
   subscribeWorkerNotificationsFromCloud,
-  markWorkerNotificationReadInCloud
+  markWorkerNotificationReadInCloud,
+  sanitizeWorkPhotos
 } from './src/firebase';
 import {
   configureNativeGoogleSignIn,
@@ -93,7 +94,7 @@ import {
   subscribeCallHistoryUpdates,
   hydrateCallHistory
 } from './src/utils/callHistory';
-import { KNOWN_LOCATIONS, CityCoord, lookupCityCoords, formatDistance } from './src/utils/geo';
+import { KNOWN_LOCATIONS, CityCoord, lookupCityCoords, formatDistance, scopeWorkersByArea } from './src/utils/geo';
 import { getDriverSubCategory, formatWorkerPricing } from './src/utils/pricing';
 import { getApiUrl } from './src/config';
 
@@ -102,7 +103,7 @@ const AUTH_STORAGE_KEY = '@quickkarya_user_session_v1';
 const CALL_HISTORY_ASYNC_KEY = '@quickkarya_call_history_v1';
 const SAVED_GOOGLE_ACCOUNTS_KEY = '@quickkarya_saved_google_accounts_v1';
 const SHARE_APP_URL = 'https://ais-pre-hpm4hugeyt2slmwiro2zk5-94418484178.asia-southeast1.run.app';
-const INSTAGRAM_PROFILE_URL = 'https://www.instagram.com/quickkarya/';
+const INSTAGRAM_PROFILE_URL = 'https://www.instagram.com/quickkarya';
 
 const AnimatedView = Animated.View as any;
 const AnimatedText = Animated.Text as any;
@@ -131,7 +132,7 @@ function calculateDistanceKm(
 
 function NativeApp() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
-  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [selectedCategory, setSelectedCategory] = useState<ServiceCategory | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   // Workers starts empty - pure directory with real registrations only
   const [workers, setWorkers] = useState<WorkerProfile[]>([]);
@@ -222,6 +223,9 @@ function NativeApp() {
       return [];
     }
   });
+  const [isProfileCallHistoryExpanded, setIsProfileCallHistoryExpanded] = useState(false);
+  const [isSettingsCallHistoryExpanded, setIsSettingsCallHistoryExpanded] = useState(false);
+  const [lightboxPhotoUri, setLightboxPhotoUri] = useState<string | null>(null);
 
   // Configure native Google Sign-In & run startup mock/duplicate purge
   useEffect(() => {
@@ -589,6 +593,24 @@ function NativeApp() {
     setAuthStep('google_sign_in');
 
     if (role === 'worker') {
+      const matched = workers.find(
+        (w) =>
+          (finalUser.workerId && w.workerId === finalUser.workerId) ||
+          (finalUser.id && (w.id === finalUser.id || (w as any).userId === finalUser.id))
+      );
+      if (matched) {
+        setRegName(matched.name);
+        setRegCategory(matched.category);
+        setRegSubRole(matched.subRole || '');
+        setRegExperience(String(matched.experience || 1));
+        setRegPhone(normalizePhone10(matched.phone));
+        setRegCity(matched.city || regCity);
+        setRegState(matched.state || regState);
+        setRegPincode(matched.pincode || regPincode);
+        setRegPhoto(matched.photo || matched.avatar || '');
+        setRegWorkPhotos(sanitizeWorkPhotos(matched.workPhotos));
+      }
+      setRegSuccessWorker(null);
       setActiveTab('register');
     } else {
       setActiveTab('home');
@@ -618,6 +640,8 @@ function NativeApp() {
     setLoginName('');
     setLoginPhone('');
     setLoginEmail('');
+    setRegWorkPhotos([]);
+    setLightboxPhotoUri(null);
     setAuthStep('google_sign_in');
     setIsAuthModalOpen(true);
   };
@@ -754,6 +778,8 @@ function NativeApp() {
   const [regState, setRegState] = useState('Tripura');
   const [regPincode, setRegPincode] = useState('799001');
   const [regPhoto, setRegPhoto] = useState<string>('');
+  const [regWorkPhotos, setRegWorkPhotos] = useState<string[]>([]);
+  const [savingWorkPhoto, setSavingWorkPhoto] = useState(false);
   const [regSuccessWorker, setRegSuccessWorker] = useState<WorkerProfile | null>(null);
 
   // Subtle animated right-arrow scroll indicator for Service Category selector
@@ -1095,7 +1121,12 @@ Please dispatch assistance immediately!`;
     let lastBackPressTime = 0;
 
     const backAction = () => {
-      // 0. If Crop Modal, Call Dispatch Modal, Location Modal, or Google Picker is open, close it first
+      // 0. If Lightbox, Crop Modal, Call Dispatch Modal, Location Modal, or Google Picker is open, close it first
+      if (lightboxPhotoUri) {
+        setLightboxPhotoUri(null);
+        return true;
+      }
+
       if (isCropModalOpen) {
         setIsCropModalOpen(false);
         return true;
@@ -1201,7 +1232,8 @@ Please dispatch assistance immediately!`;
     activeTab,
     searchQuery,
     ratingWorker,
-    detailWorker
+    detailWorker,
+    lightboxPhotoUri
   ]);
 
   // 2. Request Expo Location for device GPS
@@ -1393,6 +1425,143 @@ Please dispatch assistance immediately!`;
       }
     } catch (err) {
       console.warn('Camera capture error:', err);
+    }
+  };
+
+  // Work Photos / Portfolio upload & management helpers (max 6 compressed photos)
+  const persistWorkerPortfolioPhotos = async (worker: WorkerProfile, nextPhotos: string[]) => {
+    const cleanPhotos = sanitizeWorkPhotos(nextPhotos);
+    const updatedWorker: WorkerProfile = {
+      ...worker,
+      workPhotos: cleanPhotos
+    };
+    setSavingWorkPhoto(true);
+    try {
+      await saveWorkerToCloud(updatedWorker);
+      const updatedList = workers.map((w) => (w.id === worker.id ? updatedWorker : w));
+      setWorkers(updatedList);
+      setRegWorkPhotos(cleanPhotos);
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedList)).catch(() => {});
+      fetch(getApiUrl('/api/workers'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: updatedWorker.id,
+          workerId: updatedWorker.workerId,
+          name: updatedWorker.name,
+          category: updatedWorker.category,
+          subRole: updatedWorker.subRole,
+          vehicleType: updatedWorker.vehicleType,
+          experience: updatedWorker.experience,
+          phone: updatedWorker.phone,
+          city: updatedWorker.city,
+          state: updatedWorker.state,
+          pincode: updatedWorker.pincode,
+          latitude: updatedWorker.latitude,
+          longitude: updatedWorker.longitude,
+          photo: updatedWorker.photo,
+          workPhotos: cleanPhotos,
+          userId: currentUser?.id
+        })
+      }).catch(() => {});
+      if (Platform.OS === 'android' && ToastAndroid) {
+        ToastAndroid.show('✓ Work portfolio updated!', ToastAndroid.SHORT);
+      }
+    } catch (err: any) {
+      Alert.alert('Upload Failed', err?.message || 'Could not update work photos.');
+    } finally {
+      setSavingWorkPhoto(false);
+    }
+  };
+
+  const handlePickWorkPhoto = async (
+    source: 'gallery' | 'camera',
+    target: 'register' | 'profile',
+    profileWorker?: WorkerProfile
+  ) => {
+    const currentList =
+      target === 'profile' && profileWorker
+        ? sanitizeWorkPhotos(profileWorker.workPhotos)
+        : regWorkPhotos;
+
+    if (currentList.length >= 6) {
+      Alert.alert('Portfolio Limit Reached', 'You can upload up to 6 work photos.');
+      return;
+    }
+
+    try {
+      const perm =
+        source === 'camera'
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+      if (!perm.granted) {
+        Alert.alert(
+          'Permission Required',
+          source === 'camera'
+            ? 'Camera access is needed to capture a work photo.'
+            : 'Gallery access is needed to select a work photo.'
+        );
+        return;
+      }
+
+      const pickerOptions: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.35,
+        base64: true
+      };
+
+      const res =
+        source === 'camera'
+          ? await ImagePicker.launchCameraAsync(pickerOptions)
+          : await ImagePicker.launchImageLibraryAsync(pickerOptions);
+
+      if (res.canceled || !res.assets || res.assets.length === 0) return;
+      const asset = res.assets[0];
+      if (!asset.base64) {
+        Alert.alert('Photo Error', 'Could not read image data. Please try another photo.');
+        return;
+      }
+      const dataUri = `data:image/jpeg;base64,${asset.base64}`;
+      if (dataUri.length > 190000) {
+        Alert.alert(
+          'Photo Too Large',
+          'Please crop or choose a smaller work photo (each photo must fit under ~140 KB).'
+        );
+        return;
+      }
+      const existingBytes = currentList.reduce((acc, item) => acc + item.length, 0);
+      if (existingBytes + dataUri.length > 750000) {
+        Alert.alert(
+          'Storage Limit Reached',
+          'Total portfolio photo size reached the cloud limit. Remove an older photo to add a new one.'
+        );
+        return;
+      }
+
+      const nextList = [...currentList, dataUri];
+      if (target === 'profile' && profileWorker) {
+        await persistWorkerPortfolioPhotos(profileWorker, nextList);
+      } else {
+        setRegWorkPhotos(nextList);
+      }
+    } catch (err) {
+      console.warn('Work photo picker error:', err);
+    }
+  };
+
+  const handleRemoveWorkPhoto = (
+    index: number,
+    target: 'register' | 'profile',
+    profileWorker?: WorkerProfile
+  ) => {
+    if (target === 'profile' && profileWorker) {
+      const nextList = sanitizeWorkPhotos(profileWorker.workPhotos).filter((_, i) => i !== index);
+      persistWorkerPortfolioPhotos(profileWorker, nextList);
+    } else {
+      setRegWorkPhotos((prev) => prev.filter((_, i) => i !== index));
     }
   };
 
@@ -1622,22 +1791,44 @@ Please dispatch assistance immediately!`;
     setIsLocationModalOpen(false);
   };
 
-  // Dynamic distance calculation for all workers based on user coords
-  const workersWithDistance = workers.map((w) => {
-    const distanceKm = calculateDistanceKm(
+  // Scope verified registered workers strictly to the user's selected location / area
+  const [areaCityRaw = '', areaStateRaw = ''] = userLocationName
+    .split(',')
+    .map((s) => s.trim());
+  const matchedAreaCoord = lookupCityCoords(userLocationName);
+  const areaScopedWorkers = useMemo(
+    () =>
+      scopeWorkersByArea(cleanAndDeduplicateWorkers(workers), {
+        city: areaCityRaw,
+        state: areaStateRaw || matchedAreaCoord?.state || '',
+        pincode:
+          matchedAreaCoord?.pincode ||
+          (/^\d{6}$/.test(userLocationName.trim())
+            ? userLocationName.trim()
+            : isLiveGpsMode
+            ? regPincode
+            : ''),
+        latitude: userCoords.latitude,
+        longitude: userCoords.longitude,
+        isLiveGps: isLiveGpsMode
+      }),
+    [
+      workers,
+      areaCityRaw,
+      areaStateRaw,
+      matchedAreaCoord,
+      userLocationName,
+      isLiveGpsMode,
+      regPincode,
       userCoords.latitude,
-      userCoords.longitude,
-      w.latitude || 23.8315,
-      w.longitude || 91.2868
-    );
-    return {
-      ...w,
-      distanceKm
-    };
-  });
+      userCoords.longitude
+    ]
+  );
 
-  // Filter workers by category, driver sub-category, and search keyword
-  const filteredWorkers = workersWithDistance.filter((w) => {
+  const trimmedSearch = searchQuery.trim().toLowerCase();
+
+  // Filter area-scoped registered workers by selected trade, driver sub-category, and search keyword
+  const filteredWorkers = areaScopedWorkers.filter((w) => {
     const matchesCategory =
       selectedCategory === 'All' || w.category === selectedCategory;
     const matchesDriverSub =
@@ -1645,14 +1836,19 @@ Please dispatch assistance immediately!`;
       driverSubFilter === 'all' ||
       getDriverSubCategory(w.vehicleType, w.subRole) === driverSubFilter;
     const matchesSearch =
-      !searchQuery.trim() ||
-      w.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      w.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      w.city.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      !trimmedSearch ||
+      w.name.toLowerCase().includes(trimmedSearch) ||
+      w.category.toLowerCase().includes(trimmedSearch) ||
+      w.city.toLowerCase().includes(trimmedSearch) ||
+      (w.state && w.state.toLowerCase().includes(trimmedSearch)) ||
+      (w.pincode && w.pincode.includes(trimmedSearch)) ||
+      (w.workerId && w.workerId.toLowerCase().includes(trimmedSearch)) ||
+      (w.subRole && w.subRole.toLowerCase().includes(trimmedSearch)) ||
+      (w.vehicleType && w.vehicleType.toLowerCase().includes(trimmedSearch)) ||
       (w.skills &&
-        w.skills.some((s) =>
-          s.toLowerCase().includes(searchQuery.toLowerCase())
-        ));
+        w.skills.some((s) => s.toLowerCase().includes(trimmedSearch))) ||
+      (w.languages &&
+        w.languages.some((l) => l.toLowerCase().includes(trimmedSearch)));
     return matchesCategory && matchesDriverSub && matchesSearch;
   });
 
@@ -1723,8 +1919,10 @@ Please dispatch assistance immediately!`;
         latitude: userCoords.latitude,
         longitude: userCoords.longitude,
         photo: regPhoto || existing.photo,
-        skills: regSubRole ? [regSubRole.trim(), regCategory] : [regCategory]
-      };
+        workPhotos: sanitizeWorkPhotos(regWorkPhotos),
+        skills: regSubRole ? [regSubRole.trim(), regCategory] : [regCategory],
+        ...(currentUser?.id ? { userId: currentUser.id } : {})
+      } as WorkerProfile;
     } else {
       targetWorker = {
         id: `w-local-${Date.now()}`,
@@ -1751,8 +1949,10 @@ Please dispatch assistance immediately!`;
         languages: ['Bengali', 'Hindi', 'English'],
         skills: regSubRole ? [regSubRole.trim(), regCategory] : [regCategory],
         photo: regPhoto || undefined,
-        emergencyAvailable: regCategory === 'Emergency Highway Assistance'
-      };
+        workPhotos: sanitizeWorkPhotos(regWorkPhotos),
+        emergencyAvailable: regCategory === 'Emergency Highway Assistance',
+        ...(currentUser?.id ? { userId: currentUser.id } : {})
+      } as WorkerProfile;
     }
 
     // Attach Expo Push Token if device permissions allow
@@ -1802,6 +2002,7 @@ Please dispatch assistance immediately!`;
           latitude: targetWorker.latitude,
           longitude: targetWorker.longitude,
           photo: targetWorker.photo,
+          workPhotos: targetWorker.workPhotos || [],
           userId: currentUser?.id
         })
       }).catch((apiErr) => {
@@ -1826,6 +2027,39 @@ Please dispatch assistance immediately!`;
     triggerRegistrationNotification(targetWorker.name, targetWorker.category).catch(() => {});
 
     setRegSuccessWorker(targetWorker);
+  };
+
+  const cleanUserPhone = normalizePhone10(currentUser?.phone || regPhone);
+  const activeWorkerProfile = workers.find(
+    (w) =>
+      (currentUser?.workerId && w.workerId === currentUser.workerId) ||
+      (currentUser?.id && (w.id === currentUser.id || (w as any).userId === currentUser.id)) ||
+      (cleanUserPhone && normalizePhone10(w.phone) === cleanUserPhone)
+  );
+  const hasActiveWorkerProfile = Boolean(activeWorkerProfile);
+  const customerIdSeed = currentUser?.id || currentUser?.email || regPhone || '799001';
+  const customerAccountId = `QK-CUST-${Math.abs(
+    customerIdSeed.split('').reduce((a, b) => a + b.charCodeAt(0), 10000)
+  )}`;
+  const activeDetailWorker = detailWorker
+    ? workers.find((w) => w.id === detailWorker.id) || detailWorker
+    : null;
+
+  const openEditOrRegisterScreen = () => {
+    if (activeWorkerProfile) {
+      setRegName(activeWorkerProfile.name || currentUser?.name || '');
+      setRegCategory(activeWorkerProfile.category);
+      setRegSubRole(activeWorkerProfile.subRole || '');
+      setRegExperience(String(activeWorkerProfile.experience || 1));
+      setRegPhone(normalizePhone10(activeWorkerProfile.phone) || cleanUserPhone);
+      setRegCity(activeWorkerProfile.city || regCity);
+      setRegState(activeWorkerProfile.state || regState);
+      setRegPincode(activeWorkerProfile.pincode || regPincode);
+      setRegPhoto(activeWorkerProfile.photo || activeWorkerProfile.avatar || '');
+      setRegWorkPhotos(sanitizeWorkPhotos(activeWorkerProfile.workPhotos));
+    }
+    setRegSuccessWorker(null);
+    setActiveTab('register');
   };
 
   const userProfilePhoto =
@@ -1945,7 +2179,7 @@ Please dispatch assistance immediately!`;
             />
           </View>
 
-          {/* Category Filter Pills */}
+          {/* Category Filter Pills (All Trades + Specific Trades scoped to active area) */}
           <View style={styles.categoryContainer}>
             <ScrollView
               horizontal
@@ -1957,7 +2191,10 @@ Please dispatch assistance immediately!`;
                   styles.categoryPill,
                   selectedCategory === 'All' && styles.categoryPillActive
                 ]}
-                onPress={() => setSelectedCategory('All')}
+                onPress={() => {
+                  setSelectedCategory('All');
+                  setDriverSubFilter('all');
+                }}
               >
                 <Text
                   style={[
@@ -1965,17 +2202,20 @@ Please dispatch assistance immediately!`;
                     selectedCategory === 'All' && styles.categoryPillTextActive
                   ]}
                 >
-                  All Trades ({workers.length})
+                  All Trades ({areaScopedWorkers.length})
                 </Text>
               </TouchableOpacity>
-              {CATEGORIES.map((cat) => {
-                const count = workers.filter((w) => w.category === cat.name).length;
+              {ORDERED_CATEGORIES.map((cat) => {
+                const count = areaScopedWorkers.filter(
+                  (w) => w.category === cat.name
+                ).length;
+                const isSelected = selectedCategory === cat.name;
                 return (
                   <TouchableOpacity
                     key={cat.id}
                     style={[
                       styles.categoryPill,
-                      selectedCategory === cat.name && styles.categoryPillActive
+                      isSelected && styles.categoryPillActive
                     ]}
                     onPress={() => {
                       setSelectedCategory(cat.name);
@@ -1985,7 +2225,7 @@ Please dispatch assistance immediately!`;
                     <Text
                       style={[
                         styles.categoryPillText,
-                        selectedCategory === cat.name && styles.categoryPillTextActive
+                        isSelected && styles.categoryPillTextActive
                       ]}
                     >
                       {cat.name} ({count})
@@ -2043,53 +2283,60 @@ Please dispatch assistance immediately!`;
                   ? `Nearby Available Artisans (${filteredWorkers.length})`
                   : `${selectedCategory} (${filteredWorkers.length})`}
               </Text>
-              {selectedCategory !== 'All' && (
-                <TouchableOpacity onPress={() => setSelectedCategory('All')}>
+              {(selectedCategory !== 'All' || trimmedSearch.length > 0) && (
+                <TouchableOpacity
+                  onPress={() => {
+                    setSelectedCategory('All');
+                    setDriverSubFilter('all');
+                    setSearchQuery('');
+                  }}
+                >
                   <Text style={styles.resetFilterText}>Reset to All</Text>
                 </TouchableOpacity>
               )}
             </View>
 
-            {/* EMPTY STATE WHEN NO WORKERS REGISTERED */}
+            {/* EMPTY STATE WHEN NO AREA-SCOPED WORKERS MATCH */}
             {filteredWorkers.length === 0 ? (
               <View style={styles.emptyCard}>
                 <View style={styles.emptyIconCircle}>
                   <Text style={styles.emptyIconText}>👥</Text>
                 </View>
                 <Text style={styles.emptyTitle}>
-                  {workers.length === 0
-                    ? 'No Registered Workers Yet'
+                  {areaScopedWorkers.length === 0
+                    ? `No Registered Workers in ${userLocationName}`
                     : selectedCategory !== 'All'
                     ? `0 Registered Artisans in ${selectedCategory}`
-                    : 'No Matching Artisans'}
+                    : 'No Matching Artisans in Area'}
                 </Text>
                 <Text style={styles.emptySubtitle}>
-                  {workers.length === 0
-                    ? 'The directory currently has 0 registered workers. Be the first genuine local worker to register your profile for direct phone calls!'
+                  {areaScopedWorkers.length === 0
+                    ? `Currently 0 registered service providers in ${userLocationName}. Be the first genuine local artisan to register for direct phone calls!`
                     : selectedCategory !== 'All'
-                    ? `Currently 0 registered workers in ${selectedCategory}. We maintain 100% verified genuine worker listings with zero fake or dummy profiles.`
-                    : 'No service providers found matching your current search. We maintain 100% verified genuine worker listings with zero dummy profiles.'}
+                    ? `Currently 0 registered service providers found in ${selectedCategory} for ${userLocationName}. Only verified registered artisans are listed.`
+                    : `No registered artisans matched your search in ${userLocationName}. Only verified registered artisans are listed.`}
                 </Text>
                 <TouchableOpacity
                   style={styles.emptyButton}
                   onPress={() => {
-                    if (workers.length === 0) {
+                    if (areaScopedWorkers.length === 0) {
                       setActiveTab('register');
                     } else {
                       setSelectedCategory('All');
+                      setDriverSubFilter('all');
                       setSearchQuery('');
                     }
                   }}
                 >
                   <Text style={styles.emptyButtonText}>
-                    {workers.length === 0
+                    {areaScopedWorkers.length === 0
                       ? '➕ Register as First Artisan'
                       : 'Show All Artisans'}
                   </Text>
                 </TouchableOpacity>
               </View>
             ) : (
-              /* CLEAN WORKER CARD UI WITHOUT ANY PRICES OR RATES */
+              /* COMPACT WORKER CARDS (3–4 CARDS PER SCREEN) */
               filteredWorkers.map((worker) => {
                 const isEmergency =
                   worker.category === 'Emergency Highway Assistance';
@@ -2105,6 +2352,7 @@ Please dispatch assistance immediately!`;
                 const hasValidAvatar = Boolean(
                   workerAvatarUri && !avatarErrors[worker.id]
                 );
+                const portfolioCount = worker.workPhotos?.length || 0;
 
                 return (
                   <View
@@ -2114,11 +2362,11 @@ Please dispatch assistance immediately!`;
                       isEmergency && styles.workerCardEmergency
                     ]}
                   >
-                    {/* Top Banner for Emergency Highway Assistance */}
+                    {/* Slim Banner for Emergency Highway Assistance */}
                     {isEmergency && (
                       <View style={styles.cardEmergencyTopBanner}>
                         <Text style={styles.cardEmergencyBannerText}>
-                          ⚡ 24/7 RAPID HIGHWAY RESPONSE
+                          ⚡ 24/7 HIGHWAY RESPONSE
                         </Text>
                         <View style={styles.cardEmergencyOnCallBadge}>
                           <Text style={styles.cardEmergencyOnCallText}>
@@ -2129,13 +2377,12 @@ Please dispatch assistance immediately!`;
                     )}
 
                     <View style={styles.cardBody}>
-                      {/* Tappable Card Header: Avatar, Name, Category, Verified */}
+                      {/* Compact Tappable Row: Avatar + Details + Rating */}
                       <TouchableOpacity
                         activeOpacity={0.85}
                         onPress={() => handleOpenDetail(worker)}
                         style={styles.cardHeaderRow}
                       >
-                        {/* Avatar inside Circular Frame with Golden/Orange Rim */}
                         <View style={styles.avatarContainer}>
                           {hasValidAvatar ? (
                             <Image
@@ -2161,138 +2408,91 @@ Please dispatch assistance immediately!`;
                           )}
                         </View>
 
-                        {/* Details */}
                         <View style={styles.cardDetailsCol}>
                           <View style={styles.cardNameRow}>
-                            <Text style={styles.cardWorkerName} numberOfLines={1}>
-                              {worker.name}
-                            </Text>
-                            {(worker.isVerified ?? worker.verified) ? (
-                              <View style={styles.cardVerifiedBadge}>
-                                <Text style={styles.cardVerifiedBadgeText}>
-                                  ✓ Verified
-                                </Text>
-                              </View>
-                            ) : null}
+                            <View style={styles.cardNameLeft}>
+                              <Text style={styles.cardWorkerName} numberOfLines={1}>
+                                {worker.name}
+                              </Text>
+                              {(worker.isVerified ?? worker.verified) ? (
+                                <View style={styles.cardVerifiedBadge}>
+                                  <Text style={styles.cardVerifiedBadgeText}>
+                                    ✓
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </View>
+                            <View style={styles.cardRatingBadge}>
+                              <Text style={styles.cardRatingText}>
+                                ⭐ {(worker.rating || 5.0).toFixed(1)}
+                              </Text>
+                            </View>
                           </View>
 
-                          {/* Profession & Experience */}
-                          <View style={styles.cardSubDetailsRow}>
-                            <Text style={styles.cardCategoryText}>
-                              {worker.category}
-                            </Text>
-                            {worker.subRole ? (
-                              <>
-                                <Text style={styles.cardDot}>•</Text>
-                                <Text style={styles.cardSubRoleText}>
-                                  {worker.subRole}
-                                </Text>
-                              </>
-                            ) : null}
-                            <Text style={styles.cardDot}>•</Text>
-                            <Text style={styles.cardExpText}>
-                              💼 {worker.experience} yrs exp
-                            </Text>
-                          </View>
+                          <Text style={styles.cardSubLineText} numberOfLines={1}>
+                            <Text style={styles.cardCategoryText}>{worker.category}</Text>
+                            {worker.subRole ? ` • ${worker.subRole}` : ''}
+                            {` • ${worker.experience} yrs exp`}
+                          </Text>
 
-                          {/* Location & Live GPS Distance Badge */}
                           <View style={styles.cardLocationRow}>
-                            <Text style={styles.cardLocationText}>
-                              📍 {worker.city}
-                              {worker.state ? `, ${worker.state}` : ''}
-                              {worker.pincode ? ` (${worker.pincode})` : ''}
+                            <Text style={styles.cardLocationText} numberOfLines={1}>
+                              📍 {worker.city}{worker.state ? `, ${worker.state}` : ''}
                             </Text>
                             {worker.distanceKm !== undefined && (
                               <View style={styles.distanceBadge}>
                                 <Text style={styles.distanceBadgeText}>
-                                  {worker.distanceKm} km away
+                                  {worker.distanceKm} km
                                 </Text>
                               </View>
                             )}
+                            {portfolioCount > 0 && (
+                              <View style={styles.cardPortfolioPill}>
+                                <Text style={styles.cardPortfolioPillText}>
+                                  📷 {portfolioCount}
+                                </Text>
+                              </View>
+                            )}
+                            <Text style={styles.cardTapHint}>View ›</Text>
                           </View>
-                          <Text style={styles.cardTapHint}>
-                            View Profile & Reviews →
-                          </Text>
                         </View>
                       </TouchableOpacity>
 
-                      {/* Middle Stats Row: Rating stars & Availability */}
-                      <View style={styles.cardStatsRow}>
-                        <TouchableOpacity
-                          style={styles.cardRatingBadge}
-                          onPress={() => handleOpenDetail(worker)}
-                        >
-                          <Text style={styles.cardRatingText}>
-                            ⭐ {(worker.rating || 5.0).toFixed(1)}
-                          </Text>
-                          <Text style={styles.cardReviewCountText}>
-                            ({worker.reviewCount || 0} reviews)
-                          </Text>
-                        </TouchableOpacity>
-
-                        <View style={styles.cardAvailabilityBadge}>
-                          <View style={styles.availableDotSmall} />
-                          <Text style={styles.cardAvailabilityText}>
-                            Available Now
-                          </Text>
-                        </View>
-                      </View>
-
-                      {/* Skills Tags */}
-                      {worker.skills && worker.skills.length > 0 && (
-                        <View style={styles.skillsRow}>
-                          {worker.skills.slice(0, 3).map((skill, i) => (
-                            <View key={i} style={styles.skillTag}>
-                              <Text style={styles.skillTagText}>{skill}</Text>
-                            </View>
-                          ))}
-                          {worker.skills.length > 3 && (
-                            <View style={styles.skillTagMore}>
-                              <Text style={styles.skillTagMoreText}>
-                                +{worker.skills.length - 3} more
-                              </Text>
-                            </View>
-                          )}
-                        </View>
-                      )}
-
-                      {/* Two-Button Action Row: Rate Artisan ⭐ and Call Worker 📞 */}
+                      {/* Single Compact 3-Button Action Bar */}
                       <View style={styles.cardActionsRow}>
                         <TouchableOpacity
-                          style={styles.rateArtisanButton}
-                          onPress={() => handleOpenRating(worker)}
-                        >
-                          <Text style={styles.rateArtisanButtonIcon}>⭐</Text>
-                          <Text style={styles.rateArtisanButtonText}>
-                            Rate Artisan
-                          </Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
                           style={[
-                            styles.callNowButtonHalf,
+                            styles.callNowButtonCompact,
                             isEmergency && styles.callNowButtonEmergency
                           ]}
                           onPress={() => openCallDispatchModal(worker)}
+                          activeOpacity={0.85}
                         >
-                          <Text style={styles.callNowButtonIcon}>📞</Text>
-                          <Text style={styles.callNowButtonText}>
-                            Call Worker
+                          <Text style={styles.callNowButtonCompactText}>
+                            📞 Call
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.shareGpsCompactBtn}
+                          onPress={() => handleShareGpsWithWorker(worker)}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={styles.shareGpsCompactBtnText}>
+                            📍 GPS Pin
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.rateArtisanCompactBtn}
+                          onPress={() => handleOpenRating(worker)}
+                          activeOpacity={0.85}
+                        >
+                          <Text style={styles.rateArtisanCompactBtnText}>
+                            ⭐ Rate
                           </Text>
                         </TouchableOpacity>
                       </View>
-
-                      {/* Prominent Customer GPS Location & Navigation Pin Sharing Button */}
-                      <TouchableOpacity
-                        style={styles.shareGpsCardBtn}
-                        onPress={() => handleShareGpsWithWorker(worker)}
-                        activeOpacity={0.8}
-                      >
-                        <Text style={styles.shareGpsCardBtnIcon}>📍</Text>
-                        <Text style={styles.shareGpsCardBtnText}>
-                          Share My GPS Location & Pin with Worker
-                        </Text>
-                      </TouchableOpacity>
                     </View>
                   </View>
                 );
@@ -2337,7 +2537,7 @@ Please dispatch assistance immediately!`;
 
             <View style={styles.emergencyFooter}>
               <Text style={styles.emergencyTeamCount}>
-                ⚡ {workers.filter((w) => w.category === 'Emergency Highway Assistance').length} rescue teams active
+                ⚡ {areaScopedWorkers.filter((w) => w.category === 'Emergency Highway Assistance').length} rescue teams active
               </Text>
               <TouchableOpacity
                 style={styles.emergencyActionBtn}
@@ -2354,13 +2554,13 @@ Please dispatch assistance immediately!`;
 
           {/* Regular Categories Grid */}
           <Text style={styles.categoriesSectionLabel}>
-            ALL TRADES & SERVICES ({CATEGORIES.length})
+            SERVICE TRADES & ARTISANS ({CATEGORIES.length})
           </Text>
 
           {CATEGORIES.filter(
             (c) => c.name !== 'Emergency Highway Assistance'
           ).map((cat) => {
-            const count = workers.filter((w) => w.category === cat.name).length;
+            const count = areaScopedWorkers.filter((w) => w.category === cat.name).length;
             return (
               <TouchableOpacity
                 key={cat.id}
@@ -2497,6 +2697,7 @@ Please dispatch assistance immediately!`;
                   setRegName('');
                   setRegPhone('');
                   setRegPhoto('');
+                  setRegWorkPhotos([]);
                 }}
               >
                 <Text style={styles.secondaryActionButtonText}>
@@ -2799,13 +3000,71 @@ Please dispatch assistance immediately!`;
                 onChangeText={setRegPincode}
               />
 
+              {/* 8. Work Photos / Portfolio Upload */}
+              <View style={styles.workPhotosSectionHeader}>
+                <Text style={styles.inputLabelNoMargin}>
+                  Work Photos / Portfolio ({regWorkPhotos.length}/6)
+                </Text>
+                <Text style={styles.workPhotosSectionSub}>
+                  Showcase completed jobs
+                </Text>
+              </View>
+
+              <View style={styles.workPhotosPickerRow}>
+                <TouchableOpacity
+                  style={styles.pickerBtn}
+                  onPress={() => handlePickWorkPhoto('gallery', 'register')}
+                >
+                  <Text style={styles.pickerBtnText}>🖼️ + Add from Gallery</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.pickerBtn}
+                  onPress={() => handlePickWorkPhoto('camera', 'register')}
+                >
+                  <Text style={styles.pickerBtnText}>📷 + Take Photo</Text>
+                </TouchableOpacity>
+              </View>
+
+              {regWorkPhotos.length === 0 ? (
+                <View style={styles.workPhotosEmptyBox}>
+                  <Text style={styles.workPhotosEmptyText}>
+                    📷 No work photos added yet. Upload photos of your completed work so customers can trust your skill.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.workPhotosGrid}>
+                  {regWorkPhotos.map((uri, idx) => (
+                    <View key={`reg-wp-${idx}`} style={styles.workPhotoThumbWrap}>
+                      <TouchableOpacity
+                        activeOpacity={0.85}
+                        onPress={() => setLightboxPhotoUri(uri)}
+                        style={styles.workPhotoThumbTouch}
+                      >
+                        <Image
+                          source={{ uri }}
+                          style={styles.workPhotoThumbImg}
+                          resizeMode="cover"
+                        />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.workPhotoDeleteBadge}
+                        onPress={() => handleRemoveWorkPhoto(idx, 'register')}
+                        accessibilityLabel="Remove work photo"
+                      >
+                        <Text style={styles.workPhotoDeleteText}>✕</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                </View>
+              )}
+
               {/* Submit Button */}
               <TouchableOpacity
                 style={styles.submitButton}
                 onPress={handleRegisterSubmit}
               >
                 <Text style={styles.submitButtonText}>
-                  ✓ Publish Free Profile
+                  {hasActiveWorkerProfile ? '✓ Update Artisan Profile' : '✓ Publish Free Profile'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -2944,10 +3203,10 @@ Please dispatch assistance immediately!`;
       </View>
       )}
 
-      {/* TAB 4: MY PROFILE (PERMANENT WORKER ID & VERIFIED SESSION) */}
+      {/* TAB 4: MY PROFILE (CUSTOMER ID OR PERMANENT WORKER ID) */}
       {activeTab === 'profile' && (
         <View style={styles.tabScreenWrapper}>
-          {/* Instagram-Style Navigation Header with Settings & Bold Done Action Buttons */}
+          {/* Navigation Header without Done Button */}
           <View style={styles.instaHeaderBar}>
             <TouchableOpacity onPress={() => setActiveTab('home')} style={styles.instaHeaderLeftBtn} activeOpacity={0.7}>
               <Text style={styles.instaHeaderBackText}>‹ Home</Text>
@@ -2963,16 +3222,7 @@ Please dispatch assistance immediately!`;
                 <Text style={styles.profileHeaderSettingsIcon}>⚙️</Text>
               </TouchableOpacity>
             </View>
-            <TouchableOpacity
-              onPress={() => {
-                Alert.alert('Profile Saved', '✓ Your profile details are up to date.');
-                setActiveTab('home');
-              }}
-              style={styles.instaHeaderDoneBtn}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.instaHeaderDoneText}>Done</Text>
-            </TouchableOpacity>
+            <View style={{ width: 60 }} />
           </View>
           <ScrollView
             style={styles.listContainer}
@@ -3049,24 +3299,28 @@ Please dispatch assistance immediately!`;
                 </Text>
                 <View style={styles.profileRoleBadge}>
                   <Text style={styles.profileRoleBadgeText}>
-                    {currentUser?.role === 'worker' || workers.some((w) => regPhone && w.phone.includes(regPhone))
-                      ? 'Verified Worker'
-                      : 'Customer Account'}
+                    {hasActiveWorkerProfile ? 'Verified Worker' : 'Customer Account'}
                   </Text>
                 </View>
               </View>
             </View>
 
-            {/* Permanent Worker ID Section */}
+            {/* Permanent Worker ID (if active worker profile) or Customer ID */}
             <View style={styles.workerIdBox}>
-              <Text style={styles.workerIdLabel}>PERMANENT WORKER ID</Text>
+              <Text style={styles.workerIdLabel}>
+                {hasActiveWorkerProfile ? 'PERMANENT WORKER ID' : 'CUSTOMER ID'}
+              </Text>
               <Text style={styles.workerIdCode}>
-                {currentUser?.workerId ||
-                  workers.find((w) => regPhone && w.phone.includes(regPhone))?.workerId ||
-                  `QK-${Math.abs((regPhone || '799001').split('').reduce((a, b) => a + b.charCodeAt(0), 10000))}`}
+                {hasActiveWorkerProfile
+                  ? activeWorkerProfile?.workerId ||
+                    currentUser?.workerId ||
+                    `QK-${activeWorkerProfile!.id.slice(-5).toUpperCase()}`
+                  : customerAccountId}
               </Text>
               <Text style={styles.workerIdHint}>
-                Permanently registered on Quick Karya cloud backend.
+                {hasActiveWorkerProfile
+                  ? 'Permanently registered on Quick Karya cloud backend.'
+                  : 'Verified Quick Karya customer account ID.'}
               </Text>
             </View>
 
@@ -3075,7 +3329,7 @@ Please dispatch assistance immediately!`;
               <View style={styles.profileStatCard}>
                 <Text style={styles.profileStatLabel}>Role</Text>
                 <Text style={styles.profileStatVal}>
-                  {currentUser?.role === 'worker' ? 'Artisan / Worker' : 'Customer'}
+                  {hasActiveWorkerProfile ? 'Artisan / Worker' : 'Customer'}
                 </Text>
               </View>
               <View style={styles.profileStatCard}>
@@ -3127,12 +3381,78 @@ Please dispatch assistance immediately!`;
 
             <TouchableOpacity
               style={[styles.profileActionBtn, { marginBottom: 10 }]}
-              onPress={() => setActiveTab('register')}
+              onPress={openEditOrRegisterScreen}
             >
               <Text style={styles.profileActionBtnText}>
-                ✎ Edit / Register Worker Profile
+                {hasActiveWorkerProfile
+                  ? '✎ Edit Artisan Profile & Work Photos'
+                  : '➕ Register as Worker / Artisan'}
               </Text>
             </TouchableOpacity>
+
+            {/* Work Photos / Portfolio Gallery & Upload on Active Artisan Profile */}
+            {hasActiveWorkerProfile && activeWorkerProfile && (
+              <View style={styles.profilePortfolioCard}>
+                <View style={styles.profilePortfolioHeader}>
+                  <Text style={styles.profilePortfolioTitle}>
+                    🖼️ Work Photos / Portfolio ({(activeWorkerProfile.workPhotos || []).length}/6)
+                  </Text>
+                  {savingWorkPhoto && (
+                    <Text style={styles.profilePortfolioSaving}>Saving...</Text>
+                  )}
+                </View>
+
+                <View style={styles.workPhotosPickerRow}>
+                  <TouchableOpacity
+                    style={styles.pickerBtn}
+                    disabled={savingWorkPhoto}
+                    onPress={() => handlePickWorkPhoto('gallery', 'profile', activeWorkerProfile)}
+                  >
+                    <Text style={styles.pickerBtnText}>🖼️ + Gallery</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.pickerBtn}
+                    disabled={savingWorkPhoto}
+                    onPress={() => handlePickWorkPhoto('camera', 'profile', activeWorkerProfile)}
+                  >
+                    <Text style={styles.pickerBtnText}>📷 + Camera</Text>
+                  </TouchableOpacity>
+                </View>
+
+                {(activeWorkerProfile.workPhotos || []).length === 0 ? (
+                  <View style={styles.workPhotosEmptyBox}>
+                    <Text style={styles.workPhotosEmptyText}>
+                      No work photos yet. Upload photos of completed work so customers can view your craft on your profile.
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.workPhotosGrid}>
+                    {(activeWorkerProfile.workPhotos || []).map((uri, idx) => (
+                      <View key={`prof-wp-${idx}`} style={styles.workPhotoThumbWrap}>
+                        <TouchableOpacity
+                          activeOpacity={0.85}
+                          onPress={() => setLightboxPhotoUri(uri)}
+                          style={styles.workPhotoThumbTouch}
+                        >
+                          <Image
+                            source={{ uri }}
+                            style={styles.workPhotoThumbImg}
+                            resizeMode="cover"
+                          />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={styles.workPhotoDeleteBadge}
+                          onPress={() => handleRemoveWorkPhoto(idx, 'profile', activeWorkerProfile)}
+                          accessibilityLabel="Delete work photo"
+                        >
+                          <Text style={styles.workPhotoDeleteText}>✕</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </View>
+            )}
 
             {/* Incoming Job Alerts ("Quick Karya se kaam aaya!") */}
             {(currentUser?.role === 'worker' ||
@@ -3221,57 +3541,63 @@ Please dispatch assistance immediately!`;
               </View>
             )}
 
-            {/* Worker Call History Preview Card */}
-            <View
-              style={{
-                backgroundColor: '#f9fafb',
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: '#e5e7eb',
-                padding: 12,
-                marginBottom: 12
-              }}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#001F3F' }}>
-                  📞 Worker Call History ({nativeCallHistory.length})
+            {/* Collapsible Call History Button (Collapsed by Default) */}
+            <View style={styles.collapsibleCallCard}>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => setIsProfileCallHistoryExpanded((prev) => !prev)}
+                style={styles.collapsibleCallToggleBtn}
+              >
+                <Text style={styles.collapsibleCallToggleText}>
+                  📞 Call History ({nativeCallHistory.length}) -{' '}
+                  {isProfileCallHistoryExpanded ? 'Hide ▲' : 'View ▼'}
                 </Text>
-                <TouchableOpacity onPress={() => setActiveTab('settings')}>
-                  <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#d97706' }}>
-                    View All →
-                  </Text>
-                </TouchableOpacity>
-              </View>
-              {nativeCallHistory.length === 0 ? (
-                <Text style={{ fontSize: 11, color: '#6b7280' }}>
-                  No calls made yet. Artisan and emergency calls will appear here.
-                </Text>
-              ) : (
-                nativeCallHistory.slice(0, 3).map((log) => (
-                  <View
-                    key={log.id}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      paddingVertical: 4,
-                      borderTopWidth: 1,
-                      borderTopColor: '#f3f4f6'
-                    }}
-                  >
-                    <View style={{ flex: 1, marginRight: 8 }}>
-                      <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#111827' }} numberOfLines={1}>
-                        {log.workerName}
-                      </Text>
-                      <Text style={{ fontSize: 10, color: '#b45309' }} numberOfLines={1}>
-                        {log.workerCategory} • {log.workerPhone}
-                      </Text>
-                    </View>
-                    <Text style={{ fontSize: 10, color: '#9ca3af' }}>
-                      {new Date(log.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+              </TouchableOpacity>
+
+              {isProfileCallHistoryExpanded && (
+                <View style={styles.collapsibleCallBody}>
+                  {nativeCallHistory.length === 0 ? (
+                    <Text style={{ fontSize: 11, color: '#6b7280' }}>
+                      No calls made yet. Artisan and emergency calls will appear here.
                     </Text>
-                  </View>
-                ))
+                  ) : (
+                    <>
+                      {nativeCallHistory.slice(0, 5).map((log) => (
+                        <View
+                          key={log.id}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            paddingVertical: 5,
+                            borderTopWidth: 1,
+                            borderTopColor: '#e5e7eb'
+                          }}
+                        >
+                          <View style={{ flex: 1, marginRight: 8 }}>
+                            <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#111827' }} numberOfLines={1}>
+                              {log.workerName}
+                            </Text>
+                            <Text style={{ fontSize: 10, color: '#b45309' }} numberOfLines={1}>
+                              {log.workerCategory} • {log.workerPhone}
+                            </Text>
+                          </View>
+                          <Text style={{ fontSize: 10, color: '#9ca3af' }}>
+                            {new Date(log.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                          </Text>
+                        </View>
+                      ))}
+                      <TouchableOpacity
+                        onPress={() => setActiveTab('settings')}
+                        style={{ paddingTop: 6, alignItems: 'flex-end' }}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#001F3F' }}>
+                          Manage All Logs in Settings →
+                        </Text>
+                      </TouchableOpacity>
+                    </>
+                  )}
+                </View>
               )}
             </View>
 
@@ -3291,22 +3617,13 @@ Please dispatch assistance immediately!`;
       {/* TAB 5: SETTINGS & PREFERENCES */}
       {activeTab === 'settings' && (
         <View style={styles.tabScreenWrapper}>
-          {/* Instagram-Style Navigation Header with Bold Done Action Button */}
+          {/* Navigation Header without Done Button */}
           <View style={styles.instaHeaderBar}>
             <TouchableOpacity onPress={() => setActiveTab('home')} style={styles.instaHeaderLeftBtn} activeOpacity={0.7}>
               <Text style={styles.instaHeaderBackText}>‹ Home</Text>
             </TouchableOpacity>
             <Text style={styles.instaHeaderTitle}>Settings</Text>
-            <TouchableOpacity
-              onPress={() => {
-                Alert.alert('Settings Saved', '✓ Preferences updated.');
-                setActiveTab('home');
-              }}
-              style={styles.instaHeaderDoneBtn}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.instaHeaderDoneText}>Done</Text>
-            </TouchableOpacity>
+            <View style={{ width: 60 }} />
           </View>
           <ScrollView
             style={styles.listContainer}
@@ -3337,50 +3654,60 @@ Please dispatch assistance immediately!`;
                   </Text>
                   <View style={styles.settingsBadgeRow}>
                     <Text style={styles.settingsRoleBadge}>
-                      {currentUser?.role === 'worker' ? 'Artisan / Worker' : 'Customer Account'}
+                      {hasActiveWorkerProfile ? 'Artisan / Worker' : 'Customer Account'}
                     </Text>
-                    {currentUser?.workerId && (
-                      <Text style={styles.settingsWorkerIdBadge}>
-                        ID: {currentUser.workerId}
-                      </Text>
-                    )}
+                    <Text style={styles.settingsWorkerIdBadge}>
+                      {hasActiveWorkerProfile
+                        ? `ID: ${activeWorkerProfile?.workerId || currentUser?.workerId}`
+                        : `CUSTOMER ID: ${customerAccountId}`}
+                    </Text>
                   </View>
                 </View>
               </View>
             </View>
 
-            {/* Worker Call History Section */}
+            {/* Collapsible Worker Call History Section (Collapsed by Default) */}
             <View style={styles.settingsCard}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <Text style={styles.settingsSectionTitle}>
-                  WORKER CALL HISTORY ({nativeCallHistory.length})
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => setIsSettingsCallHistoryExpanded((prev) => !prev)}
+                style={styles.collapsibleCallToggleBtn}
+              >
+                <Text style={styles.collapsibleCallToggleText}>
+                  📞 Call History ({nativeCallHistory.length}) -{' '}
+                  {isSettingsCallHistoryExpanded ? 'Hide ▲' : 'View ▼'}
                 </Text>
-                {nativeCallHistory.length > 0 && (
-                  <TouchableOpacity
-                    onPress={() => {
-                      clearCallHistory();
-                      setNativeCallHistory([]);
-                      AsyncStorage.removeItem(CALL_HISTORY_ASYNC_KEY).catch(() => {});
-                    }}
-                    style={{ paddingVertical: 2, paddingHorizontal: 6 }}
-                  >
-                    <Text style={{ fontSize: 11, color: '#ef4444', fontWeight: 'bold' }}>
-                      Clear History
-                    </Text>
-                  </TouchableOpacity>
-                )}
-              </View>
+              </TouchableOpacity>
 
-              {nativeCallHistory.length === 0 ? (
-                <View style={{ paddingVertical: 14, alignItems: 'center', backgroundColor: '#f9fafb', borderRadius: 12 }}>
-                  <Text style={{ fontSize: 18, marginBottom: 4 }}>📞</Text>
-                  <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#374151' }}>No Call History Yet</Text>
-                  <Text style={{ fontSize: 11, color: '#9ca3af', textAlign: 'center', marginTop: 2, paddingHorizontal: 12 }}>
-                    Your recent worker calls and emergency highway inquiries will appear here.
-                  </Text>
-                </View>
-              ) : (
-                <View style={{ gap: 8 }}>
+              {isSettingsCallHistoryExpanded && (
+                <View style={{ marginTop: 10 }}>
+                  {nativeCallHistory.length > 0 && (
+                    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 8 }}>
+                      <TouchableOpacity
+                        onPress={() => {
+                          clearCallHistory();
+                          setNativeCallHistory([]);
+                          AsyncStorage.removeItem(CALL_HISTORY_ASYNC_KEY).catch(() => {});
+                        }}
+                        style={{ paddingVertical: 2, paddingHorizontal: 6 }}
+                      >
+                        <Text style={{ fontSize: 11, color: '#ef4444', fontWeight: 'bold' }}>
+                          Clear All History
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
+                  {nativeCallHistory.length === 0 ? (
+                    <View style={{ paddingVertical: 14, alignItems: 'center', backgroundColor: '#f9fafb', borderRadius: 12 }}>
+                      <Text style={{ fontSize: 18, marginBottom: 4 }}>📞</Text>
+                      <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#374151' }}>No Call History Yet</Text>
+                      <Text style={{ fontSize: 11, color: '#9ca3af', textAlign: 'center', marginTop: 2, paddingHorizontal: 12 }}>
+                        Your recent worker calls and emergency highway inquiries will appear here.
+                      </Text>
+                    </View>
+                  ) : (
+                    <View style={{ gap: 8 }}>
                   {nativeCallHistory.slice(0, 50).map((log) => {
                     const matchedWorker = workers.find(
                       (w) => w.id === log.workerId || w.phone.replace(/[^0-9]/g, '').slice(-10) === log.workerPhone.replace(/[^0-9]/g, '').slice(-10)
@@ -3497,6 +3824,8 @@ Please dispatch assistance immediately!`;
                       </View>
                     );
                   })}
+                    </View>
+                  )}
                 </View>
               )}
             </View>
@@ -3579,24 +3908,27 @@ Please dispatch assistance immediately!`;
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.settingsMenuBtn, { backgroundColor: '#001F3F', borderColor: '#FFA500', marginBottom: 0 }]}
+                style={[styles.settingsMenuBtn, styles.instagramBtn]}
                 onPress={async () => {
                   try {
-                    const igDeepLink = 'instagram://user?username=quickkarya';
-                    const canOpenIgApp = await Linking.canOpenURL(igDeepLink).catch(() => false);
-                    if (canOpenIgApp) {
-                      await Linking.openURL(igDeepLink);
-                    } else {
-                      await Linking.openURL(INSTAGRAM_PROFILE_URL);
-                    }
+                    await Linking.openURL(INSTAGRAM_PROFILE_URL);
                   } catch {
                     Alert.alert('Instagram @quickkarya', `Visit us on Instagram: ${INSTAGRAM_PROFILE_URL}`);
                   }
                 }}
               >
-                <Text style={[styles.settingsMenuBtnText, { color: '#FFD700' }]}>
-                  📸 Follow Us on Instagram (@quickkarya)
-                </Text>
+                <View style={styles.instagramBtnRow}>
+                  <View style={styles.instagramIconBadge}>
+                    <View style={styles.instagramIconGlow} />
+                    <View style={styles.instagramIconFrame}>
+                      <View style={styles.instagramIconLens} />
+                      <View style={styles.instagramIconDot} />
+                    </View>
+                  </View>
+                  <Text style={[styles.settingsMenuBtnText, { color: '#FFD700' }]}>
+                    Follow Us on Instagram (@quickkarya)
+                  </Text>
+                </View>
               </TouchableOpacity>
             </View>
 
@@ -3684,7 +4016,7 @@ Please dispatch assistance immediately!`;
         {/* Tab 2: Register (Worker Onboarding) */}
         <TouchableOpacity
           style={styles.navTabButton}
-          onPress={() => setActiveTab('register')}
+          onPress={openEditOrRegisterScreen}
           activeOpacity={0.8}
         >
           <View
@@ -4225,6 +4557,37 @@ Please dispatch assistance immediately!`;
                 </View>
               )}
 
+              {/* Work Photos / Portfolio Gallery */}
+              <View style={styles.detailCard}>
+                <Text style={styles.detailCardTitle}>
+                  Work Photos / Portfolio ({(activeDetailWorker?.workPhotos || []).length})
+                </Text>
+                {activeDetailWorker?.workPhotos && activeDetailWorker.workPhotos.length > 0 ? (
+                  <View style={styles.detailWorkPhotosGrid}>
+                    {activeDetailWorker.workPhotos.map((uri, idx) => (
+                      <TouchableOpacity
+                        key={`detail-wp-${idx}`}
+                        activeOpacity={0.85}
+                        onPress={() => setLightboxPhotoUri(uri)}
+                        style={styles.detailWorkPhotoItem}
+                      >
+                        <Image
+                          source={{ uri }}
+                          style={styles.detailWorkPhotoImg}
+                          resizeMode="cover"
+                        />
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                ) : (
+                  <View style={styles.detailEmptyReviews}>
+                    <Text style={styles.detailEmptyReviewsText}>
+                      📷 No work photos uploaded yet by this artisan.
+                    </Text>
+                  </View>
+                )}
+              </View>
+
               {/* Customer Written Reviews & Star Ratings */}
               <View style={styles.detailCard}>
                 <View style={styles.detailReviewsHeader}>
@@ -4298,7 +4661,7 @@ Please dispatch assistance immediately!`;
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.detailBottomCallBtn}
-                onPress={() => openCallDispatchModal(detailWorker)}
+                onPress={() => openCallDispatchModal(activeDetailWorker || detailWorker)}
               >
                 <Text style={styles.detailBottomCallBtnIcon}>📞</Text>
                 <Text style={styles.detailBottomCallBtnText}>Call Worker</Text>
@@ -4306,6 +4669,31 @@ Please dispatch assistance immediately!`;
             </View>
           </SafeAreaView>
         )}
+      </Modal>
+
+      {/* FULL-SIZE WORK PHOTO LIGHTBOX MODAL */}
+      <Modal
+        visible={Boolean(lightboxPhotoUri)}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => setLightboxPhotoUri(null)}
+      >
+        <View style={styles.lightboxOverlay}>
+          <TouchableOpacity
+            style={styles.lightboxCloseBtn}
+            onPress={() => setLightboxPhotoUri(null)}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.lightboxCloseText}>✕ Close</Text>
+          </TouchableOpacity>
+          {lightboxPhotoUri ? (
+            <Image
+              source={{ uri: lightboxPhotoUri }}
+              style={styles.lightboxFullImg}
+              resizeMode="contain"
+            />
+          ) : null}
+        </View>
       </Modal>
 
       {/* INTERACTIVE STAR RATING & WRITTEN REVIEW MODAL */}
@@ -4622,13 +5010,13 @@ Please dispatch assistance immediately!`;
             {/* INDEPENDENT REGISTERED HIGHWAY RESCUE TEAMS */}
             <View style={styles.sosRescueHeaderRow}>
               <Text style={styles.sosSectionHeading}>
-                INDEPENDENT HIGHWAY RESCUE ARTISANS ({workers.filter(w => w.category === 'Emergency Highway Assistance').length})
+                INDEPENDENT HIGHWAY RESCUE ARTISANS ({areaScopedWorkers.filter(w => w.category === 'Emergency Highway Assistance').length})
               </Text>
               <Text style={styles.sosDirectTag}>Direct Phone Call</Text>
             </View>
 
-            {workers.filter(w => w.category === 'Emergency Highway Assistance').length > 0 ? (
-              workers
+            {areaScopedWorkers.filter(w => w.category === 'Emergency Highway Assistance').length > 0 ? (
+              areaScopedWorkers
                 .filter(w => w.category === 'Emergency Highway Assistance')
                 .map((worker) => (
                   <View key={worker.id} style={styles.sosWorkerCard}>
@@ -5564,20 +5952,40 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     fontSize: 13
   },
+  quickTradeWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: 16
+  },
+  quickTradeChip: {
+    backgroundColor: '#FFF9E6',
+    borderWidth: 1,
+    borderColor: '#FFE082',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12
+  },
+  quickTradeChipText: {
+    color: '#001F3F',
+    fontSize: 11,
+    fontWeight: '700'
+  },
 
-  /* WORKER CARD STYLES */
+  /* COMPACT WORKER CARD STYLES (3–4 CARDS PER SCREEN) */
   workerCard: {
     backgroundColor: '#ffffff',
-    borderRadius: 16,
-    marginBottom: 14,
+    borderRadius: 12,
+    marginBottom: 8,
     borderWidth: 1,
-    borderColor: 'rgba(6, 78, 59, 0.12)',
+    borderColor: 'rgba(6, 78, 59, 0.14)',
     overflow: 'hidden',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1.5 },
-    shadowOpacity: 0.06,
-    shadowRadius: 4,
-    elevation: 2.5
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
+    elevation: 2
   },
   workerCardEmergency: {
     borderColor: '#f59e0b',
@@ -5589,80 +5997,77 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 4
+    paddingHorizontal: 10,
+    paddingVertical: 2
   },
   cardEmergencyBannerText: {
     color: '#ffffff',
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: 'bold',
-    letterSpacing: 0.5
+    letterSpacing: 0.4
   },
   cardEmergencyOnCallBadge: {
     backgroundColor: 'rgba(255, 255, 255, 0.25)',
-    paddingHorizontal: 6,
+    paddingHorizontal: 5,
     paddingVertical: 1,
     borderRadius: 4
   },
   cardEmergencyOnCallText: {
     color: '#ffffff',
-    fontSize: 9,
+    fontSize: 8,
     fontWeight: 'bold'
   },
   cardBody: {
-    padding: 14,
-    gap: 10
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 6
   },
   cardHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12
+    alignItems: 'center',
+    gap: 10
   },
   avatarContainer: {
     position: 'relative',
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    borderWidth: 2.5,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 2,
     borderColor: '#FFA500',
     backgroundColor: '#001F3F',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    shadowColor: '#FFA500',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.35,
-    shadowRadius: 4,
-    elevation: 3
+    elevation: 2
   },
   avatarImg: {
-    width: 53,
-    height: 53,
-    borderRadius: 26.5,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: '#001F3F'
   },
   avatarInitialBox: {
-    width: 53,
-    height: 53,
-    borderRadius: 26.5,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: '#001F3F',
     justifyContent: 'center',
     alignItems: 'center'
   },
   avatarInitialText: {
     color: '#FFD700',
-    fontSize: 18,
+    fontSize: 15,
     fontWeight: 'bold'
   },
   avatarOnlineDot: {
     position: 'absolute',
-    bottom: -2,
-    right: -2,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    bottom: -1,
+    right: -1,
+    width: 11,
+    height: 11,
+    borderRadius: 5.5,
     backgroundColor: '#10b981',
-    borderWidth: 2,
+    borderWidth: 1.5,
     borderColor: '#ffffff'
   },
   cardDetailsCol: {
@@ -5671,10 +6076,17 @@ const styles = StyleSheet.create({
   cardNameRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 6
   },
+  cardNameLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5
+  },
   cardWorkerName: {
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: 'bold',
     color: '#111827',
     flexShrink: 1
@@ -5683,14 +6095,19 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFF8E7',
     borderWidth: 1,
     borderColor: '#FFE082',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 10
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 8
   },
   cardVerifiedBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: 9,
+    fontWeight: '800',
     color: '#B45309'
+  },
+  cardSubLineText: {
+    fontSize: 11,
+    color: '#4b5563',
+    marginTop: 1
   },
   cardSubDetailsRow: {
     flexDirection: 'row',
@@ -5700,7 +6117,7 @@ const styles = StyleSheet.create({
     marginTop: 2
   },
   cardCategoryText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
     color: '#B45309'
   },
@@ -5715,33 +6132,47 @@ const styles = StyleSheet.create({
   cardLocationRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 3
+    flexWrap: 'nowrap',
+    gap: 5,
+    marginTop: 2
   },
   cardLocationText: {
-    fontSize: 11,
+    fontSize: 10.5,
     color: '#4b5563',
-    fontWeight: '500'
+    fontWeight: '500',
+    flexShrink: 1
   },
   distanceBadge: {
     backgroundColor: '#FFF8E7',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 5,
     borderWidth: 0.5,
     borderColor: '#FFE082'
   },
   distanceBadgeText: {
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '800',
     color: '#001F3F'
+  },
+  cardPortfolioPill: {
+    backgroundColor: '#eff6ff',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 5,
+    borderWidth: 0.5,
+    borderColor: '#bfdbfe'
+  },
+  cardPortfolioPillText: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    color: '#1e3a8a'
   },
   cardStatsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingTop: 8,
+    paddingTop: 6,
     borderTopWidth: 1,
     borderTopColor: '#f3f4f6'
   },
@@ -5751,13 +6182,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#fffbeb',
     borderWidth: 1,
     borderColor: '#fde68a',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-    gap: 4
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6
   },
   cardRatingText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: 'bold',
     color: '#92400e'
   },
@@ -7522,6 +7952,61 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700'
   },
+  instagramBtn: {
+    backgroundColor: '#001F3F',
+    borderColor: '#FFA500',
+    marginBottom: 0
+  },
+  instagramBtnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10
+  },
+  instagramIconBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    backgroundColor: '#DD2A7B',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden'
+  },
+  instagramIconGlow: {
+    position: 'absolute',
+    bottom: -6,
+    left: -6,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#F58529',
+    opacity: 0.9
+  },
+  instagramIconFrame: {
+    width: 16,
+    height: 16,
+    borderRadius: 4.5,
+    borderWidth: 1.6,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  instagramIconLens: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    borderWidth: 1.6,
+    borderColor: '#FFFFFF'
+  },
+  instagramIconDot: {
+    position: 'absolute',
+    top: 2,
+    right: 2,
+    width: 2.2,
+    height: 2.2,
+    borderRadius: 1.1,
+    backgroundColor: '#FFFFFF'
+  },
   settingsLogoutBtn: {
     backgroundColor: '#fef2f2',
     borderWidth: 1,
@@ -7680,12 +8165,55 @@ const styles = StyleSheet.create({
     marginTop: 4
   },
 
-  /* WORKER CARD ACTION ROW */
+  /* COMPACT WORKER CARD ACTION ROW */
   cardActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginTop: 8
+    gap: 6,
+    marginTop: 2
+  },
+  callNowButtonCompact: {
+    flex: 1.15,
+    backgroundColor: '#FFA500',
+    borderRadius: 8,
+    paddingVertical: 6.5,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  callNowButtonCompactText: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    color: '#001F3F'
+  },
+  shareGpsCompactBtn: {
+    flex: 1.1,
+    backgroundColor: '#001F3F',
+    borderWidth: 1,
+    borderColor: '#FFA500',
+    borderRadius: 8,
+    paddingVertical: 6.5,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  shareGpsCompactBtnText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#FFD700'
+  },
+  rateArtisanCompactBtn: {
+    flex: 0.9,
+    backgroundColor: '#fffbeb',
+    borderWidth: 1,
+    borderColor: '#FFA500',
+    borderRadius: 8,
+    paddingVertical: 6.5,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  rateArtisanCompactBtnText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#001F3F'
   },
   rateArtisanButton: {
     flex: 1,
@@ -7722,9 +8250,9 @@ const styles = StyleSheet.create({
   },
   cardTapHint: {
     fontSize: 10,
-    color: '#FFA500',
-    fontWeight: '600',
-    marginTop: 3
+    color: '#d97706',
+    fontWeight: '700',
+    marginLeft: 'auto'
   },
 
   /* DETAILED WORKER PROFILE MODAL */
@@ -9313,5 +9841,179 @@ const styles = StyleSheet.create({
     color: '#001F3F',
     fontSize: 13,
     fontWeight: '900'
+  },
+
+  /* COLLAPSIBLE CALL HISTORY BUTTON STYLES */
+  collapsibleCallCard: {
+    backgroundColor: '#f8fafc',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    padding: 10,
+    marginBottom: 12
+  },
+  collapsibleCallToggleBtn: {
+    backgroundColor: '#001F3F',
+    borderWidth: 1.5,
+    borderColor: '#FFA500',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  collapsibleCallToggleText: {
+    color: '#FFD700',
+    fontSize: 12.5,
+    fontWeight: '800',
+    letterSpacing: 0.2
+  },
+  collapsibleCallBody: {
+    marginTop: 10,
+    paddingTop: 4
+  },
+
+  /* WORK PHOTOS / PORTFOLIO STYLES */
+  workPhotosSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 14,
+    marginBottom: 8
+  },
+  workPhotosSectionSub: {
+    fontSize: 10.5,
+    color: '#6b7280',
+    fontWeight: '600'
+  },
+  workPhotosPickerRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 8
+  },
+  workPhotosEmptyBox: {
+    backgroundColor: '#f9fafb',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#cbd5e1',
+    padding: 12,
+    alignItems: 'center'
+  },
+  workPhotosEmptyText: {
+    fontSize: 11,
+    color: '#64748b',
+    textAlign: 'center',
+    lineHeight: 16
+  },
+  workPhotosGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8
+  },
+  workPhotoThumbWrap: {
+    width: '31%',
+    aspectRatio: 1,
+    borderRadius: 10,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: '#FFA500',
+    backgroundColor: '#001F3F',
+    position: 'relative'
+  },
+  workPhotoThumbTouch: {
+    width: '100%',
+    height: '100%'
+  },
+  workPhotoThumbImg: {
+    width: '100%',
+    height: '100%'
+  },
+  workPhotoDeleteBadge: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(185, 28, 28, 0.9)',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  workPhotoDeleteText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '900'
+  },
+  profilePortfolioCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#FFE082',
+    padding: 12,
+    marginBottom: 12
+  },
+  profilePortfolioHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8
+  },
+  profilePortfolioTitle: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#001F3F'
+  },
+  profilePortfolioSaving: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#d97706'
+  },
+  detailWorkPhotosGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8
+  },
+  detailWorkPhotoItem: {
+    width: '31%',
+    aspectRatio: 1,
+    borderRadius: 10,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: '#FFA500',
+    backgroundColor: '#001F3F'
+  },
+  detailWorkPhotoImg: {
+    width: '100%',
+    height: '100%'
+  },
+
+  /* FULL-SIZE PHOTO LIGHTBOX */
+  lightboxOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 12, 26, 0.95)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16
+  },
+  lightboxCloseBtn: {
+    position: 'absolute',
+    top: 44,
+    right: 20,
+    backgroundColor: '#FFA500',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    zIndex: 10
+  },
+  lightboxCloseText: {
+    color: '#001F3F',
+    fontSize: 13,
+    fontWeight: '900'
+  },
+  lightboxFullImg: {
+    width: '100%',
+    height: '78%',
+    borderRadius: 12
   }
 });

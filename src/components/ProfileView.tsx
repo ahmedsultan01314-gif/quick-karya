@@ -1,29 +1,33 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AppUser, WorkerProfile, WorkerReview, WorkerNotification } from '../types';
 import { getApiUrl } from '../config';
 import {
   User,
   ShieldCheck,
   Phone,
-  Briefcase,
   Star,
-  MapPin,
-  Calendar,
   Camera,
   LogOut,
   Edit2,
   Check,
   AlertCircle,
-  ExternalLink,
-  MessageSquare,
   Shield,
   Settings,
   Crop,
   PhoneCall,
-  Bell
+  Bell,
+  ChevronDown,
+  ChevronUp,
+  Image as ImageIcon,
+  Plus,
+  Trash2,
+  X,
+  Loader2
 } from 'lucide-react';
 import { PhotoCropModal } from './PhotoCropModal';
 import { getCallHistory } from '../utils/callHistory';
+import { compressPortfolioImageFile } from '../utils/imageResize';
+import { sanitizeWorkPhotos, saveWorkerToCloud } from '../firebase';
 
 interface ProfileViewProps {
   user: AppUser | null;
@@ -34,6 +38,7 @@ interface ProfileViewProps {
   onOpenSettings?: () => void;
   workerNotifications?: WorkerNotification[];
   onMarkNotificationRead?: (id: string) => void;
+  onWorkerUpdated?: (worker: WorkerProfile) => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -44,7 +49,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onGoToRegister,
   onOpenSettings,
   workerNotifications = [],
-  onMarkNotificationRead
+  onMarkNotificationRead,
+  onWorkerUpdated
 }) => {
   const [workerProfile, setWorkerProfile] = useState<WorkerProfile | null>(null);
   const [reviews, setReviews] = useState<WorkerReview[]>([]);
@@ -65,17 +71,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [isCropModalOpen, setIsCropModalOpen] = useState(false);
   const [imageToCrop, setImageToCrop] = useState<string | null>(null);
 
-  // Match worker profile by phone number or Worker ID
+  // Collapsible Call History (Collapsed by default)
+  const [isCallHistoryExpanded, setIsCallHistoryExpanded] = useState(false);
+
+  // Artisan Work Photos / Portfolio upload + Lightbox
+  const portfolioInputRef = useRef<HTMLInputElement>(null);
+  const [savingWorkPhoto, setSavingWorkPhoto] = useState(false);
+  const [portfolioError, setPortfolioError] = useState<string | null>(null);
+  const [lightboxPhotoUri, setLightboxPhotoUri] = useState<string | null>(null);
+
+  // Match worker profile by user ID, phone number, or Worker ID
   useEffect(() => {
     if (user) {
       const cleanUserPhone = user.phone ? user.phone.replace(/[^0-9]/g, '').slice(-10) : '';
       const found = workers.find((w) => {
         const cleanWPhone = w.phone ? w.phone.replace(/[^0-9]/g, '').slice(-10) : '';
-        return (cleanUserPhone && cleanWPhone === cleanUserPhone) || (user.workerId && w.workerId === user.workerId);
+        return (
+          w.id === user.id ||
+          (w as any).userId === user.id ||
+          (cleanUserPhone && cleanWPhone === cleanUserPhone) ||
+          (user.workerId && w.workerId === user.workerId)
+        );
       });
-      if (found) {
-        setWorkerProfile(found);
-      }
+      setWorkerProfile(found || null);
+    } else {
+      setWorkerProfile(null);
     }
   }, [user, workers]);
 
@@ -213,14 +233,103 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
-  const isWorker = user.role === 'worker' || Boolean(workerProfile);
+  const persistWorkerPortfolioPhotos = async (nextPhotos: string[]) => {
+    if (!workerProfile) return;
+    const cleanPhotos = sanitizeWorkPhotos(nextPhotos);
+    const updatedWorker: WorkerProfile = {
+      ...workerProfile,
+      workPhotos: cleanPhotos
+    };
+    setSavingWorkPhoto(true);
+    setPortfolioError(null);
+    try {
+      setWorkerProfile(updatedWorker);
+      onWorkerUpdated?.(updatedWorker);
+      await saveWorkerToCloud(updatedWorker).catch(() => {});
+      await fetch(getApiUrl('/api/workers'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: updatedWorker.id,
+          workerId: updatedWorker.workerId,
+          userId: user.id,
+          name: updatedWorker.name,
+          category: updatedWorker.category,
+          subRole: updatedWorker.subRole,
+          experience: updatedWorker.experience,
+          phone: updatedWorker.phone,
+          city: updatedWorker.city,
+          state: updatedWorker.state,
+          pincode: updatedWorker.pincode,
+          photo: updatedWorker.photo,
+          workPhotos: cleanPhotos
+        })
+      }).catch(() => {});
+    } catch (err: any) {
+      setPortfolioError(err?.message || 'Could not update portfolio photos.');
+    } finally {
+      setSavingWorkPhoto(false);
+    }
+  };
+
+  const handleUploadPortfolioPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files: File[] = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (!workerProfile || files.length === 0) return;
+
+    const current = sanitizeWorkPhotos(workerProfile.workPhotos);
+    const remainingSlots = 6 - current.length;
+    if (remainingSlots <= 0) {
+      setPortfolioError('Maximum 6 work photos allowed per artisan profile.');
+      return;
+    }
+
+    setSavingWorkPhoto(true);
+    setPortfolioError(null);
+    try {
+      const nextList = [...current];
+      for (const file of files.slice(0, remainingSlots)) {
+        const compressed = await compressPortfolioImageFile(file);
+        if (compressed.length > 190000) {
+          setPortfolioError('Photo size exceeds Firestore limit. Please try a smaller image.');
+          continue;
+        }
+        const totalChars = nextList.reduce((sum, p) => sum + p.length, 0) + compressed.length;
+        if (totalChars > 750000) {
+          setPortfolioError('Portfolio storage limit reached. Delete an existing photo first.');
+          break;
+        }
+        nextList.push(compressed);
+      }
+      await persistWorkerPortfolioPhotos(nextList);
+    } catch (err: any) {
+      setPortfolioError(err?.message || 'Could not process work photo.');
+      setSavingWorkPhoto(false);
+    }
+  };
+
+  const handleRemovePortfolioPhoto = async (index: number) => {
+    if (!workerProfile) return;
+    const nextList = sanitizeWorkPhotos(workerProfile.workPhotos).filter((_, idx) => idx !== index);
+    await persistWorkerPortfolioPhotos(nextList);
+  };
+
+  const hasActiveWorkerProfile = Boolean(workerProfile);
+  const isWorker = user.role === 'worker' || hasActiveWorkerProfile;
+  const customerIdSeed = user.id || user.email || user.phone || '799001';
+  const customerAccountId = `QK-CUST-${Math.abs(
+    customerIdSeed.split('').reduce((a, b) => a + b.charCodeAt(0), 10000)
+  )}`;
   const activeWorkerId = workerProfile?.workerId || user.workerId || `QK-${user.id.slice(-5).toUpperCase()}`;
+  const displayAccountId = hasActiveWorkerProfile ? activeWorkerId : customerAccountId;
+  const callHistoryLogs = getCallHistory();
+  const portfolioPhotos = sanitizeWorkPhotos(workerProfile?.workPhotos);
 
   return (
     <div id="my-profile-container" className="space-y-4 pb-12 animate-in fade-in duration-150">
-      {/* Instagram-Style Navigation Header with bold 'Settings' and 'Done' action buttons */}
+      {/* Top Profile Header Bar (No Done Button) */}
       <div className="flex items-center justify-between px-3 py-2.5 bg-[#001933] border border-[#FFA500]/30 rounded-2xl shadow-sm text-white">
-        <span className="text-xs font-semibold text-[#FFD700]">Account</span>
+        <span className="text-xs font-semibold text-[#FFD700] w-14">Account</span>
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-bold text-white tracking-wide">My Profile</h2>
           {onOpenSettings && (
@@ -236,23 +345,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </button>
           )}
         </div>
-        <button
-          type="button"
-          onClick={(e) => {
-            if (isEditingPhoto) {
-              if (photoUrlInput.trim()) {
-                handleUpdatePhotoFromUrl(e);
-              } else {
-                setIsEditingPhoto(false);
-              }
-            } else {
-              // Profile settings up to date
-            }
-          }}
-          className="text-xs font-extrabold text-[#001F3F] bg-[#FFA500] hover:bg-[#FF8C00] px-4 py-1.5 rounded-full cursor-pointer shadow-md transition-all active:scale-95"
-        >
-          Done
-        </button>
+        <div className="w-14" />
       </div>
       {/* Profile Card Header */}
       <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
@@ -340,15 +433,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               )}
 
               <p className="text-xs text-[#FFD700] font-mono mt-0.5">{user.phone}</p>
-              <div className="flex items-center gap-1.5 mt-1">
+              <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                 <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#001F3F]/80 text-[#FFD700] border border-[#FFA500]/40">
-                  {user.role === 'worker' ? 'Artisan / Worker' : 'Customer'}
+                  {hasActiveWorkerProfile ? 'Artisan / Worker' : 'Customer'}
                 </span>
-                {isWorker && (
-                  <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded bg-amber-400/20 text-amber-200 border border-amber-300/40">
-                    ID: {activeWorkerId}
-                  </span>
-                )}
+                <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded bg-amber-400/20 text-amber-200 border border-amber-300/40">
+                  {hasActiveWorkerProfile ? `ID: ${displayAccountId}` : `CUSTOMER ID: ${displayAccountId}`}
+                </span>
               </div>
             </div>
           </div>
@@ -433,26 +524,28 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         )}
 
-        {/* Worker Permanent Identity Card */}
-        {isWorker && (
-          <div className="p-4 space-y-3">
-            <div className="p-3 bg-gradient-to-br from-amber-50 to-orange-50 rounded-xl border border-amber-200">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-bold text-[#001F3F] uppercase tracking-wider flex items-center gap-1">
-                  <Shield className="w-3.5 h-3.5 text-[#FFA500]" />
-                  <span>Permanent Worker ID</span>
-                </span>
-                <span className="text-xs font-mono font-bold text-[#001F3F] bg-white px-2 py-0.5 rounded border border-[#FFA500] shadow-2xs">
-                  {activeWorkerId}
-                </span>
-              </div>
-              <p className="text-[11px] text-gray-600">
-                This ID is permanently saved on the backend and remains constant across all your sessions.
-              </p>
+        {/* Account Identity Card: Shows CUSTOMER ID unless user has an active registered Worker Profile */}
+        <div className="p-4 space-y-3">
+          <div className="p-3 bg-gradient-to-br from-amber-50 to-orange-50 rounded-xl border border-amber-200">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[11px] font-bold text-[#001F3F] uppercase tracking-wider flex items-center gap-1">
+                <Shield className="w-3.5 h-3.5 text-[#FFA500]" />
+                <span>{hasActiveWorkerProfile ? 'Permanent Worker ID' : 'Customer ID'}</span>
+              </span>
+              <span className="text-xs font-mono font-bold text-[#001F3F] bg-white px-2 py-0.5 rounded border border-[#FFA500] shadow-2xs">
+                {displayAccountId}
+              </span>
             </div>
+            <p className="text-[11px] text-gray-600">
+              {hasActiveWorkerProfile
+                ? 'This Worker ID is permanently saved on the backend and remains constant across all your sessions.'
+                : 'Your unique Quick Karya Customer ID for calling local artisans and tracking your requests.'}
+            </p>
+          </div>
 
-            {/* Profile Statistics */}
-            {workerProfile ? (
+          {/* Active Artisan Profile Statistics or Pending Registration Prompt */}
+          {workerProfile ? (
+            <div className="space-y-2.5">
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className="p-2.5 bg-gray-50 rounded-xl border border-gray-200">
                   <span className="text-[10px] text-gray-500 uppercase block font-semibold">
@@ -497,7 +590,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </span>
                 </div>
               </div>
-            ) : (
+
+              <button
+                type="button"
+                onClick={onGoToRegister}
+                className="w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-xs font-bold text-[#001F3F] cursor-pointer transition-colors"
+              >
+                Edit Artisan Profile Details
+              </button>
+            </div>
+          ) : (
+            isWorker && (
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-center space-y-1">
                 <p className="text-xs font-bold text-amber-900">
                   Worker profile not published yet
@@ -512,10 +615,96 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   Register Profile Now
                 </button>
               </div>
-            )}
-          </div>
-        )}
+            )
+          )}
+        </div>
       </div>
+
+      {/* Work Photos / Portfolio Section on Active Artisan Profile */}
+      {hasActiveWorkerProfile && workerProfile && (
+        <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-bold text-gray-900 flex items-center gap-1.5">
+                <ImageIcon className="w-4 h-4 text-[#FFA500]" />
+                <span>Work Photos / Portfolio ({portfolioPhotos.length}/6)</span>
+              </h3>
+              <p className="text-[11px] text-gray-500 mt-0.5">
+                Showcase photos of your completed jobs to customers
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={savingWorkPhoto || portfolioPhotos.length >= 6}
+              onClick={() => portfolioInputRef.current?.click()}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#001F3F] hover:bg-[#002d5c] text-[#FFD700] text-[11px] font-bold cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              {savingWorkPhoto ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Plus className="w-3 h-3" />
+              )}
+              <span>{savingWorkPhoto ? 'Saving...' : 'Add Photos'}</span>
+            </button>
+          </div>
+
+          <input
+            ref={portfolioInputRef}
+            id="profile-input-work-photos"
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={handleUploadPortfolioPhotos}
+            className="hidden"
+          />
+
+          {portfolioError && (
+            <p className="text-xs text-red-600 flex items-center gap-1">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{portfolioError}</span>
+            </p>
+          )}
+
+          {portfolioPhotos.length === 0 ? (
+            <div
+              onClick={() => portfolioInputRef.current?.click()}
+              className="p-4 border border-dashed border-gray-300 rounded-xl bg-gray-50/70 text-center cursor-pointer hover:border-[#FFA500] hover:bg-amber-50/40 transition-all"
+            >
+              <p className="text-xs font-semibold text-gray-600">
+                No work photos uploaded yet
+              </p>
+              <p className="text-[11px] text-gray-400 mt-0.5">
+                Tap &quot;Add Photos&quot; to upload images of your finished work.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2">
+              {portfolioPhotos.map((uri, idx) => (
+                <div
+                  key={`${uri.slice(0, 24)}-${idx}`}
+                  className="relative aspect-square rounded-xl overflow-hidden border border-amber-300 bg-gray-100 group"
+                >
+                  <img
+                    src={uri}
+                    alt={`Artisan work ${idx + 1}`}
+                    onClick={() => setLightboxPhotoUri(uri)}
+                    className="w-full h-full object-cover cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingWorkPhoto}
+                    onClick={() => handleRemovePortfolioPhoto(idx)}
+                    className="absolute top-1 right-1 p-1 rounded-full bg-black/70 hover:bg-red-600 text-white cursor-pointer shadow-xs"
+                    title="Delete photo"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Verified Reviews Section (if worker) */}
       {isWorker && (
@@ -635,48 +824,63 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       )}
 
-      {/* Recent Worker Calls Shortcut & Log Preview Card */}
-      <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
+      {/* Collapsible Call History Accordion (Collapsed by Default) */}
+      <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-xs">
+        <button
+          type="button"
+          id="profile-call-history-toggle"
+          onClick={() => setIsCallHistoryExpanded((prev) => !prev)}
+          className="w-full p-3.5 flex items-center justify-between bg-[#001F3F] hover:bg-[#002b54] text-white transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2 text-xs font-bold">
             <PhoneCall className="w-4 h-4 text-[#FFA500]" />
-            <h3 className="text-xs font-bold text-gray-900">
-              Worker Call History ({getCallHistory().length})
-            </h3>
-          </div>
-          {onOpenSettings && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="text-[11px] font-bold text-amber-600 hover:text-amber-700 cursor-pointer"
-            >
-              View All Logs →
-            </button>
+            <span>
+              Call History ({callHistoryLogs.length}) - {isCallHistoryExpanded ? 'Hide' : 'View'}
+            </span>
+          </span>
+          {isCallHistoryExpanded ? (
+            <ChevronUp className="w-4 h-4 text-[#FFD700]" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-[#FFD700]" />
           )}
-        </div>
-        {getCallHistory().length > 0 ? (
-          <div className="space-y-1.5">
-            {getCallHistory().slice(0, 3).map((log) => (
-              <div
-                key={log.id}
-                className="flex items-center justify-between p-2 rounded-xl bg-gray-50 border border-gray-100 text-[11px]"
-              >
-                <div className="min-w-0 flex-1 pr-2">
-                  <p className="font-bold text-gray-900 truncate">{log.workerName}</p>
-                  <p className="text-[10px] text-amber-700 truncate">
-                    {log.workerCategory} • {log.workerPhone}
-                  </p>
-                </div>
-                <span className="text-[10px] text-gray-400 shrink-0">
-                  {new Date(log.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })}
-                </span>
+        </button>
+
+        {isCallHistoryExpanded && (
+          <div className="p-3.5 space-y-2.5 border-t border-gray-200">
+            {callHistoryLogs.length > 0 ? (
+              <div className="space-y-1.5">
+                {callHistoryLogs.slice(0, 5).map((log) => (
+                  <div
+                    key={log.id}
+                    className="flex items-center justify-between p-2 rounded-xl bg-gray-50 border border-gray-100 text-[11px]"
+                  >
+                    <div className="min-w-0 flex-1 pr-2">
+                      <p className="font-bold text-gray-900 truncate">{log.workerName}</p>
+                      <p className="text-[10px] text-amber-700 truncate">
+                        {log.workerCategory} • {log.workerPhone}
+                      </p>
+                    </div>
+                    <span className="text-[10px] text-gray-400 shrink-0">
+                      {new Date(log.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                    </span>
+                  </div>
+                ))}
               </div>
-            ))}
+            ) : (
+              <p className="text-[11px] text-gray-500">
+                No calls made yet. Artisan and emergency highway contacts will be logged here.
+              </p>
+            )}
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="text-[11px] font-bold text-[#001F3F] hover:underline cursor-pointer"
+              >
+                Manage Full Call History in Settings →
+              </button>
+            )}
           </div>
-        ) : (
-          <p className="text-[11px] text-gray-500">
-            No calls made yet. Artisan and emergency highway contacts will be logged here.
-          </p>
         )}
       </div>
 
@@ -691,6 +895,28 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <span>Sign Out</span>
         </button>
       </div>
+
+      {/* Full-Size Portfolio Lightbox Overlay */}
+      {lightboxPhotoUri && (
+        <div
+          onClick={() => setLightboxPhotoUri(null)}
+          className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxPhotoUri(null)}
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxPhotoUri}
+            alt="Full size portfolio photo"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[85vh] rounded-2xl object-contain border border-[#FFA500]/50"
+          />
+        </div>
+      )}
 
       {/* Interactive Photo Crop & Adjustment Tool Modal */}
       <PhotoCropModal

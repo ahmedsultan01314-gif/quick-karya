@@ -26,6 +26,7 @@ import {
   fetchUserRequests,
   saveWorkerNotificationToCloud
 } from './src/firebase';
+import { scopeWorkersByArea } from './src/utils/geo';
 
 const app = express();
 const PORT = 3000;
@@ -989,14 +990,16 @@ app.post('/api/call/mask', async (req, res) => {
 // ==========================================
 
 app.get('/api/workers', (req, res) => {
-  const { category, search, city, pincode } = req.query;
+  const { category, search, city, state, pincode } = req.query;
   const userLat = req.query.lat ? parseFloat(req.query.lat as string) : null;
   const userLng = req.query.lng ? parseFloat(req.query.lng as string) : null;
+  const isLiveGps = req.query.isLiveGps === 'true';
 
-  let results = [...workers];
+  // Strictly include verified/registered service providers only (never customers)
+  let results = cleanAndDeduplicateWorkers(workers);
 
-  // Filter by category
-  if (category && category !== 'All') {
+  // Filter by specific category when provided (ignore legacy 'All')
+  if (category && typeof category === 'string' && category.trim() !== '' && category !== 'All') {
     results = results.filter((w) => w.category === category);
   }
 
@@ -1008,6 +1011,7 @@ app.get('/api/workers', (req, res) => {
         w.name.toLowerCase().includes(q) ||
         w.category.toLowerCase().includes(q) ||
         w.city.toLowerCase().includes(q) ||
+        (w.state && w.state.toLowerCase().includes(q)) ||
         w.pincode.includes(q) ||
         (w.workerId && w.workerId.toLowerCase().includes(q)) ||
         (w.subRole && w.subRole.toLowerCase().includes(q)) ||
@@ -1017,40 +1021,37 @@ app.get('/api/workers', (req, res) => {
     );
   }
 
-  // Filter by city / pincode
-  if (city && typeof city === 'string' && city.trim() !== '') {
-    const c = city.trim().toLowerCase();
-    results = results.filter(
-      (w) =>
-        w.city.toLowerCase().includes(c) ||
-        (w.state && w.state.toLowerCase().includes(c))
-    );
-  }
+  // Scope strictly to the selected location / area
+  const areaCity = typeof city === 'string' ? city.trim() : '';
+  const areaState = typeof state === 'string' ? state.trim() : '';
+  const areaPincode = typeof pincode === 'string' ? pincode.trim() : '';
+  const hasValidLatLng =
+    userLat !== null &&
+    userLng !== null &&
+    !isNaN(userLat) &&
+    !isNaN(userLng) &&
+    userLat !== 0 &&
+    userLng !== 0;
 
-  if (pincode && typeof pincode === 'string' && pincode.trim() !== '') {
-    const p = pincode.trim();
-    results = results.filter((w) => w.pincode.startsWith(p.slice(0, 3)));
-  }
-
-  // Calculate live proximity distance
-  if (userLat !== null && userLng !== null && !isNaN(userLat) && !isNaN(userLng)) {
-    results = results.map((w) => {
-      const distanceKm = haversineKm(userLat, userLng, w.latitude, w.longitude);
-      return {
-        ...w,
-        distanceKm
-      };
-    });
-
-    results.sort((a, b) => {
-      if (category === 'Emergency Highway Assistance') {
-        if (a.emergencyAvailable && !b.emergencyAvailable) return -1;
-        if (!a.emergencyAvailable && b.emergencyAvailable) return 1;
-      }
-      return (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999);
+  if (areaCity || areaState || areaPincode || hasValidLatLng) {
+    results = scopeWorkersByArea(results, {
+      city: areaCity,
+      state: areaState,
+      pincode: areaPincode,
+      latitude: hasValidLatLng ? userLat : null,
+      longitude: hasValidLatLng ? userLng : null,
+      isLiveGps
     });
   } else {
     results.sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
+  }
+
+  if (category === 'Emergency Highway Assistance') {
+    results.sort((a, b) => {
+      if (a.emergencyAvailable && !b.emergencyAvailable) return -1;
+      if (!a.emergencyAvailable && b.emergencyAvailable) return 1;
+      return (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999);
+    });
   }
 
   res.json(results);
@@ -1072,6 +1073,7 @@ app.post('/api/workers', async (req, res) => {
     longitude,
     photo,
     photoUrl,
+    workPhotos,
     subRole,
     vehicleType,
     userId
@@ -1164,6 +1166,11 @@ app.post('/api/workers', async (req, res) => {
       existingWorker.photo = profilePhoto;
       existingWorker.avatar = profilePhoto;
     }
+    if (Array.isArray(workPhotos)) {
+      existingWorker.workPhotos = workPhotos
+        .filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0 && x.trim().length <= 200000)
+        .slice(0, 6);
+    }
     if (skills) {
       existingWorker.skills = Array.isArray(skills) ? skills : skills.split(',').map((s: string) => s.trim()).filter(Boolean);
     }
@@ -1213,6 +1220,11 @@ app.post('/api/workers', async (req, res) => {
     available: true,
     completedJobs: 0,
     photo: profilePhoto,
+    workPhotos: Array.isArray(workPhotos)
+      ? workPhotos
+          .filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0 && x.trim().length <= 200000)
+          .slice(0, 6)
+      : [],
     languages: languages
       ? (Array.isArray(languages) ? languages : languages.split(',')).map((l: string) => l.trim()).filter(Boolean)
       : ['Hindi', 'Bengali', 'Local'],

@@ -32,6 +32,7 @@
         "avatar": { "type": "string", "maxLength": 900000 },
         "avatarUrl": { "type": "string", "maxLength": 900000 },
         "photoUrl": { "type": "string", "maxLength": 900000 },
+        "workPhotos": { "type": "array", "description": "Up to 6 portfolio work photos uploaded by the artisan" },
         "vehicleType": { "type": "string", "maxLength": 100 },
         "fcmToken": { "type": "string", "maxLength": 512 },
         "pushToken": { "type": "string", "maxLength": 512 },

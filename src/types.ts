@@ -93,6 +93,7 @@ export interface WorkerProfile {
   avatar?: string;
   avatarUrl?: string;
   photoUrl?: string;
+  workPhotos?: string[];
   fcmToken?: string;
   pushToken?: string;
 }
@@ -177,6 +178,7 @@ export interface OnboardingForm {
   skills: string;
   languages: string;
   photo?: string;
+  workPhotos?: string[];
 }
 
 export interface CallLogRecord {

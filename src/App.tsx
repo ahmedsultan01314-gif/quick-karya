@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   ActiveTab,
   ServiceCategory,
@@ -23,7 +23,7 @@ import { WorkerDetailModal } from './components/WorkerDetailModal';
 import { HighwaySosModal } from './components/HighwaySosModal';
 import { SettingsView } from './components/SettingsView';
 import { NotificationToast } from './components/NotificationToast';
-import { CityCoord, KNOWN_LOCATIONS } from './utils/geo';
+import { CityCoord, KNOWN_LOCATIONS, scopeWorkersByArea } from './utils/geo';
 import {
   auth,
   onAuthStateChanged,
@@ -133,27 +133,11 @@ export default function App() {
   const [workers, setWorkers] = useState<WorkerProfile[]>([]);
   const [loadingWorkers, setLoadingWorkers] = useState(false);
 
-  // Fetch workers from full-stack backend
+  // Fetch full verified & registered worker directory (scoped to selected area client-side)
   const fetchWorkers = useCallback(async () => {
     setLoadingWorkers(true);
     try {
-      const params = new URLSearchParams();
-      if (selectedCategory && selectedCategory !== 'All') {
-        params.append('category', selectedCategory);
-      }
-      if (searchQuery.trim()) {
-        params.append('search', searchQuery.trim());
-      }
-      if (userLocation.latitude !== null && userLocation.longitude !== null) {
-        params.append('lat', userLocation.latitude.toString());
-        params.append('lng', userLocation.longitude.toString());
-      }
-
-      if (!userLocation.isLiveGps && userLocation.city) {
-        params.append('city', userLocation.city);
-      }
-
-      const res = await fetch(`/api/workers?${params.toString()}`);
+      const res = await fetch('/api/workers');
       if (res.ok) {
         const data = (await res.json()) as WorkerProfile[];
         const clean = cleanAndDeduplicateWorkers(data);
@@ -164,7 +148,7 @@ export default function App() {
     } finally {
       setLoadingWorkers(false);
     }
-  }, [selectedCategory, searchQuery, userLocation.latitude, userLocation.longitude, userLocation.city, userLocation.isLiveGps]);
+  }, []);
 
   // Request Live Device GPS location
   const requestLiveGps = useCallback(() => {
@@ -361,7 +345,7 @@ export default function App() {
       );
       return [newWorker, ...filtered];
     });
-    setSelectedCategory('All');
+    setSelectedCategory(newWorker.category);
     setActiveTab('home');
   };
 
@@ -399,6 +383,30 @@ export default function App() {
     fetchWorkers();
   };
 
+  const cleanCurrentUserPhone = normalizePhone10(currentUser?.phone);
+  const activeWorkerProfile = currentUser
+    ? workers.find(
+        (w) =>
+          w.id === currentUser.id ||
+          (w as any).userId === currentUser.id ||
+          (currentUser.workerId && w.workerId === currentUser.workerId) ||
+          (cleanCurrentUserPhone && normalizePhone10(w.phone) === cleanCurrentUserPhone)
+      ) || null
+    : null;
+
+  const activeDetailWorker = detailWorker
+    ? workers.find((w) => w.id === detailWorker.id) || detailWorker
+    : null;
+
+  const areaWorkers = useMemo(
+    () => scopeWorkersByArea(workers, userLocation),
+    [workers, userLocation]
+  );
+
+  const areaLabel = userLocation.city
+    ? `${userLocation.city}${userLocation.state ? `, ${userLocation.state}` : ''}`
+    : 'Selected Area';
+
   return (
     <div className="min-h-screen bg-[#001F3F]/5 text-gray-900 flex flex-col items-center">
       {/* Mobile-contained shell for authentic React Native / Expo experience */}
@@ -427,9 +435,12 @@ export default function App() {
 
               {/* Workers Listing */}
               <WorkerList
-                workers={workers}
+                workers={areaWorkers}
                 selectedCategory={selectedCategory}
                 onSelectCategory={setSelectedCategory}
+                searchQuery={searchQuery}
+                onClearSearch={() => setSearchQuery('')}
+                userLocation={userLocation}
                 onCallNow={(w) => {
                   setCallingWorker(w);
                 }}
@@ -451,13 +462,15 @@ export default function App() {
               onRequestGps={requestLiveGps}
               onWorkerRegistered={handleWorkerRegistered}
               onGoToWorkers={() => setActiveTab('home')}
+              existingWorker={activeWorkerProfile}
             />
           )}
 
           {activeTab === 'categories' && (
             <CategoriesView
               onSelectCategory={handleSelectCategoryFromCategories}
-              workers={workers}
+              workers={areaWorkers}
+              areaLabel={areaLabel}
             />
           )}
 
@@ -476,6 +489,11 @@ export default function App() {
                 );
                 markWorkerNotificationReadInCloud(id).catch(() => {});
               }}
+              onWorkerUpdated={(updatedWorker) => {
+                setWorkers((prev) =>
+                  prev.map((w) => (w.id === updatedWorker.id ? updatedWorker : w))
+                );
+              }}
             />
           )}
 
@@ -488,6 +506,8 @@ export default function App() {
               onDeleteAccount={handleDeleteAccount}
               onDone={() => setActiveTab('home')}
               onRefreshDirectory={fetchWorkers}
+              hasActiveWorkerProfile={Boolean(activeWorkerProfile)}
+              activeWorkerId={activeWorkerProfile?.workerId}
             />
           )}
         </main>
@@ -496,7 +516,7 @@ export default function App() {
         <BottomNav
           activeTab={activeTab}
           onChangeTab={(tab) => setActiveTab(tab)}
-          workersCount={workers.length}
+          workersCount={areaWorkers.length}
           userName={currentUser?.name}
           isLoggedIn={Boolean(currentUser)}
           userPhoto={currentUser?.profilePhoto || currentUser?.avatar}
@@ -547,8 +567,8 @@ export default function App() {
 
         {/* Worker Detailed Profile & Review List Modal */}
         <WorkerDetailModal
-          worker={detailWorker}
-          isOpen={Boolean(detailWorker)}
+          worker={activeDetailWorker}
+          isOpen={Boolean(activeDetailWorker)}
           onClose={() => setDetailWorker(null)}
           onCallWorker={(w) => setCallingWorker(w)}
           onOpenRating={(w) => setRatingWorker(w)}
@@ -589,7 +609,7 @@ export default function App() {
           onClose={() => setIsHighwaySosOpen(false)}
           userLocation={userLocation}
           currentUser={currentUser}
-          emergencyWorkers={workers.filter((w) => w.category === 'Emergency Highway Assistance')}
+          emergencyWorkers={areaWorkers.filter((w) => w.category === 'Emergency Highway Assistance')}
           onCallWorker={(w) => setCallingWorker(w)}
         />
 

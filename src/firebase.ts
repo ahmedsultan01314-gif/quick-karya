@@ -32,6 +32,7 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 import { WorkerProfile, AppUser, WorkerReview, ServiceRequest, CallLogRecord, WorkerNotification } from './types';
 import { initFirebaseAuth } from './utils/firebaseAuthInit';
+import { VALID_SERVICE_CATEGORIES } from './data/categories';
 
 // ==========================================
 // STRUCTURED FIRESTORE ERROR HANDLING
@@ -323,13 +324,29 @@ export function validateGenuineWorker(worker: Partial<WorkerProfile>): {
     return { valid: false, phone10: '', reason: 'Worker profile payload is empty.' };
   }
 
+  const rawRole = String((worker as any).role || (worker as any).accountType || '').trim().toLowerCase();
+  if (rawRole === 'customer' || (worker as any).isCustomerOnly === true) {
+    return { valid: false, phone10: '', reason: 'Customer-only accounts are excluded from worker directory.' };
+  }
+
   const cleanName = (worker.name || '').trim();
   if (cleanName.length < 2 || cleanName.length > 100) {
     return { valid: false, phone10: '', reason: 'A valid artisan name (2–100 characters) is required.' };
   }
 
-  if (!worker.category || typeof worker.category !== 'string' || !worker.category.trim()) {
-    return { valid: false, phone10: '', reason: 'A valid service category is required.' };
+  const cleanCat = typeof worker.category === 'string' ? worker.category.trim() : '';
+  if (!cleanCat || !VALID_SERVICE_CATEGORIES.has(cleanCat)) {
+    return { valid: false, phone10: '', reason: 'A valid registered service trade category is required.' };
+  }
+
+  const cleanCity = typeof worker.city === 'string' ? worker.city.trim() : '';
+  if (cleanCity.length < 2) {
+    return { valid: false, phone10: '', reason: 'A valid service city or area is required.' };
+  }
+
+  const expNum = Number(worker.experience);
+  if (worker.experience === undefined || worker.experience === null || isNaN(expNum) || expNum < 0 || expNum > 70) {
+    return { valid: false, phone10: '', reason: 'Valid years of work experience are required.' };
   }
 
   const phone10 = normalizePhone10(worker.phone);
@@ -894,6 +911,22 @@ function stripUndefined<T extends Record<string, any>>(obj: T): Record<string, a
     }
   });
   return clean;
+}
+
+export function sanitizeWorkPhotos(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: string[] = [];
+  let totalChars = 0;
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.length > 200000) continue;
+    if (totalChars + trimmed.length > 750000) break;
+    valid.push(trimmed);
+    totalChars += trimmed.length;
+    if (valid.length >= 6) break;
+  }
+  return valid;
 }
 
 // ==========================================
@@ -1654,6 +1687,9 @@ export async function saveWorkerToCloud(worker: WorkerProfile): Promise<void> {
     cleanData.avatar = photoVal;
     cleanData.avatarUrl = photoVal;
   }
+  if (Array.isArray(worker.workPhotos)) {
+    cleanData.workPhotos = sanitizeWorkPhotos(worker.workPhotos);
+  }
   if (worker.vehicleType) cleanData.vehicleType = worker.vehicleType;
   if (worker.fcmToken) cleanData.fcmToken = worker.fcmToken;
   if (worker.pushToken) cleanData.pushToken = worker.pushToken;
@@ -1740,6 +1776,7 @@ export async function fetchWorkersFromCloud(): Promise<WorkerProfile[]> {
         workerId: data.workerId || `QK-${data.id?.slice(-5).toUpperCase()}`,
         photo,
         avatar: photo,
+        workPhotos: sanitizeWorkPhotos(data.workPhotos),
         verified: Boolean(data.isVerified ?? data.verified),
         isVerified: Boolean(data.isVerified ?? data.verified),
         fcmToken: data.fcmToken || data.pushToken,
@@ -1782,6 +1819,7 @@ export function subscribeWorkersFromCloud(
             workerId: data.workerId || `QK-${data.id?.slice(-5).toUpperCase()}`,
             photo,
             avatar: photo,
+            workPhotos: sanitizeWorkPhotos(data.workPhotos),
             verified: Boolean(data.isVerified ?? data.verified),
             isVerified: Boolean(data.isVerified ?? data.verified),
             fcmToken: data.fcmToken || data.pushToken,
