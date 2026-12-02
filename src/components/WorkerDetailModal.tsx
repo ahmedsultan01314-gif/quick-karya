@@ -195,13 +195,13 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                     key={`${uri.slice(0, 24)}-${idx}`}
                     type="button"
                     onClick={() => setLightboxPhotoUri(uri)}
-                    className="aspect-square rounded-xl overflow-hidden border border-[#FFA500]/50 bg-[#001428] hover:border-[#FFD700] transition-all cursor-pointer group"
+                    className="aspect-[4/3] rounded-xl overflow-hidden border border-[#FFA500]/50 bg-[#001428] hover:border-[#FFD700] transition-all cursor-pointer group"
                     title="View full-size photo"
                   >
                     <img
                       src={uri}
                       alt={`${worker.name} work sample ${idx + 1}`}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      className="w-full h-full object-contain group-hover:scale-105 transition-transform"
                     />
                   </button>
                 ))}

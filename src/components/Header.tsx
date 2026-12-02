@@ -1,45 +1,26 @@
 import React from 'react';
-import { UserLocation, ServiceCategory } from '../types';
-import { MapPin, Navigation, RotateCw, ShieldAlert, ChevronDown } from 'lucide-react';
+import { UserLocation } from '../types';
+import { MapPin, RotateCw, ChevronDown } from 'lucide-react';
 
 interface HeaderProps {
   userLocation: UserLocation;
   onOpenLocationModal: () => void;
   onRefreshGps: () => void;
-  onSelectCategory: (category: ServiceCategory) => void;
-  onOpenHighwaySos?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   userLocation,
   onOpenLocationModal,
-  onRefreshGps,
-  onSelectCategory,
-  onOpenHighwaySos
+  onRefreshGps
 }) => {
   return (
     <header className="sticky top-0 z-30 bg-[#001F3F] text-white shadow-md border-b border-[#0a2e5c]">
-      {/* Top emergency flash strip */}
+      {/* Top status strip */}
       <div className="bg-[#00162e] px-4 py-1 text-[11px] text-amber-200 flex items-center justify-between border-b border-[#0a2e5c]/60">
         <span className="flex items-center gap-1.5">
           <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
           <span className="font-medium text-amber-300">Verified Local Artisans • On-Demand Direct Calling</span>
         </span>
-
-        <button
-          id="header-highway-emergency-btn"
-          onClick={() => {
-            if (onOpenHighwaySos) {
-              onOpenHighwaySos();
-            } else {
-              onSelectCategory('Emergency Highway Assistance');
-            }
-          }}
-          className="flex items-center gap-1 font-bold text-amber-300 hover:text-amber-200 text-[11px] cursor-pointer"
-        >
-          <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
-          <span>Highway SOS (24/7)</span>
-        </button>
       </div>
 
       <div className="max-w-md mx-auto px-4 py-3 flex items-center justify-between gap-3">

@@ -1,33 +1,34 @@
 /**
- * Downscale and compress an uploaded portfolio image on Web so Firestore
- * document size stays comfortably under the 1MB document limit.
+ * Downscale (preserving full uncropped aspect ratio) and iteratively compress
+ * any selected portfolio image on Web to JPEG so it fits cleanly under 140 KB
+ * (~185,000 data-URI characters) for Firestore without blocking large files.
  */
 export function compressPortfolioImageFile(
   file: File,
-  maxDimension = 720,
-  quality = 0.65
+  maxDimension = 1080,
+  quality = 0.78,
+  targetMaxChars = 185000
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) {
-      reject(new Error('Please select a valid JPG, PNG, or WebP image file.'));
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      reject(new Error('Image file must be under 10MB.'));
+    if (file.type && !file.type.startsWith('image/')) {
+      reject(new Error('Please select a valid image file (JPG, PNG, or WebP).'));
       return;
     }
 
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read selected image file.'));
-    reader.onload = () => {
-      const rawDataUrl = String(reader.result || '');
+    const loadAndCompress = (sourceUrl: string, shouldRevoke: boolean) => {
       const img = new Image();
-      img.onerror = () => reject(new Error('Could not load selected image.'));
+      img.onerror = () => {
+        if (shouldRevoke) URL.revokeObjectURL(sourceUrl);
+        reject(new Error('Could not decode selected image. Please try another photo.'));
+      };
       img.onload = () => {
         try {
+          const origW = img.naturalWidth || img.width || maxDimension;
+          const origH = img.naturalHeight || img.height || maxDimension;
+
           const drawScaled = (dim: number, q: number): string => {
-            let width = img.naturalWidth || img.width || dim;
-            let height = img.naturalHeight || img.height || dim;
+            let width = origW;
+            let height = origH;
             if (width > dim || height > dim) {
               if (width >= height) {
                 height = Math.round((height * dim) / width);
@@ -42,25 +43,64 @@ export function compressPortfolioImageFile(
             canvas.height = Math.max(1, height);
             const ctx = canvas.getContext('2d');
             if (!ctx) {
-              return rawDataUrl;
+              return '';
             }
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
             return canvas.toDataURL('image/jpeg', q);
           };
 
-          let compressed = drawScaled(maxDimension, quality);
-          if (compressed.length > 180000) {
-            compressed = drawScaled(540, 0.5);
+          const passes: Array<[number, number]> = [
+            [maxDimension, quality],
+            [maxDimension, 0.62],
+            [900, 0.54],
+            [760, 0.46],
+            [620, 0.38],
+            [500, 0.32],
+            [400, 0.26],
+            [320, 0.22],
+            [240, 0.2]
+          ];
+
+          let bestResult = '';
+          for (const [dim, q] of passes) {
+            const candidate = drawScaled(dim, q);
+            if (!candidate) continue;
+            if (!bestResult || candidate.length < bestResult.length) {
+              bestResult = candidate;
+            }
+            if (candidate.length <= targetMaxChars) {
+              if (shouldRevoke) URL.revokeObjectURL(sourceUrl);
+              resolve(candidate);
+              return;
+            }
           }
-          if (compressed.length > 180000) {
-            compressed = drawScaled(420, 0.42);
+
+          if (shouldRevoke) URL.revokeObjectURL(sourceUrl);
+          if (bestResult) {
+            resolve(bestResult);
+          } else {
+            reject(new Error('Could not process selected image.'));
           }
-          resolve(compressed);
         } catch {
-          resolve(rawDataUrl);
+          if (shouldRevoke) URL.revokeObjectURL(sourceUrl);
+          reject(new Error('Could not compress selected image.'));
         }
       };
-      img.src = rawDataUrl;
+      img.src = sourceUrl;
+    };
+
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const objectUrl = URL.createObjectURL(file);
+      loadAndCompress(objectUrl, true);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read selected image file.'));
+    reader.onload = () => {
+      loadAndCompress(String(reader.result || ''), false);
     };
     reader.readAsDataURL(file);
   });

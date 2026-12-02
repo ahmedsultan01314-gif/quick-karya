@@ -55,7 +55,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const [pushNotifs, setPushNotifs] = useState(true);
   const [callAlerts, setCallAlerts] = useState(true);
-  const [sosAlerts, setSosAlerts] = useState(true);
   const [autoShareGps, setAutoShareGps] = useState(true);
   const [clearingCache, setClearingCache] = useState(false);
   const [clearedNotice, setClearedNotice] = useState(false);
@@ -292,9 +291,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 : 'bg-blue-100 text-blue-800 border border-blue-200'
                             }`}
                           >
-                            {log.type === 'sos'
-                              ? '🚨 Highway SOS'
-                              : log.type === 'whatsapp'
+                            {log.type === 'whatsapp'
                               ? '💬 WhatsApp'
                               : '📞 Phone Call'}
                           </span>
@@ -393,26 +390,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div
                   className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
                     callAlerts ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-                />
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold text-gray-800">Highway SOS Alerts</p>
-                <p className="text-[11px] text-gray-500">Emergency roadside dispatch priority notifications</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSosAlerts(!sosAlerts)}
-                className={`w-11 h-6 flex items-center rounded-full p-1 cursor-pointer transition-colors ${
-                  sosAlerts ? 'bg-[#FFA500]' : 'bg-gray-300'
-                }`}
-              >
-                <div
-                  className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
-                    sosAlerts ? 'translate-x-5' : 'translate-x-0'
                   }`}
                 />
               </button>

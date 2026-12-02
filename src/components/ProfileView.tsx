@@ -289,17 +289,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     try {
       const nextList = [...current];
       for (const file of files.slice(0, remainingSlots)) {
-        const compressed = await compressPortfolioImageFile(file);
-        if (compressed.length > 190000) {
-          setPortfolioError('Photo size exceeds Firestore limit. Please try a smaller image.');
-          continue;
+        const usedChars = nextList.reduce((sum, p) => sum + p.length, 0);
+        const slotsLeft = Math.max(1, 6 - nextList.length);
+        const remainingBudget = 740000 - usedChars;
+        if (remainingBudget < 25000) break;
+        const fairShare = Math.floor(remainingBudget / slotsLeft);
+        const targetMaxChars = Math.min(
+          185000,
+          Math.max(40000, usedChars < 370000 ? 185000 : fairShare)
+        );
+        const compressed = await compressPortfolioImageFile(file, 1080, 0.78, targetMaxChars);
+        if (compressed.length <= 200000 && usedChars + compressed.length <= 750000) {
+          nextList.push(compressed);
         }
-        const totalChars = nextList.reduce((sum, p) => sum + p.length, 0) + compressed.length;
-        if (totalChars > 750000) {
-          setPortfolioError('Portfolio storage limit reached. Delete an existing photo first.');
-          break;
-        }
-        nextList.push(compressed);
       }
       await persistWorkerPortfolioPhotos(nextList);
     } catch (err: any) {
@@ -644,9 +646,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               ) : (
                 <Plus className="w-3 h-3" />
               )}
-              <span>{savingWorkPhoto ? 'Saving...' : 'Add Photos'}</span>
+              <span>{savingWorkPhoto ? 'Optimizing...' : 'Add Photos'}</span>
             </button>
           </div>
+
+          {savingWorkPhoto && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-xs font-semibold text-[#001F3F]">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FFA500] shrink-0" />
+              <span>Optimizing &amp; uploading photo...</span>
+            </div>
+          )}
 
           <input
             ref={portfolioInputRef}
@@ -682,13 +691,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {portfolioPhotos.map((uri, idx) => (
                 <div
                   key={`${uri.slice(0, 24)}-${idx}`}
-                  className="relative aspect-square rounded-xl overflow-hidden border border-amber-300 bg-gray-100 group"
+                  className="relative aspect-[4/3] rounded-xl overflow-hidden border border-amber-300 bg-[#001933] group"
                 >
                   <img
                     src={uri}
                     alt={`Artisan work ${idx + 1}`}
                     onClick={() => setLightboxPhotoUri(uri)}
-                    className="w-full h-full object-cover cursor-pointer"
+                    className="w-full h-full object-contain cursor-pointer"
                   />
                   <button
                     type="button"

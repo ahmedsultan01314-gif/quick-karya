@@ -196,17 +196,19 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
     try {
       const nextPhotos = [...workPhotos];
       for (const file of files.slice(0, remainingSlots)) {
-        const compressed = await compressPortfolioImageFile(file);
-        if (compressed.length > 190000) {
-          setError('One of the selected photos could not be compressed under 190KB.');
-          continue;
+        const usedChars = nextPhotos.reduce((sum, p) => sum + p.length, 0);
+        const slotsLeft = Math.max(1, 6 - nextPhotos.length);
+        const remainingBudget = 740000 - usedChars;
+        if (remainingBudget < 25000) break;
+        const fairShare = Math.floor(remainingBudget / slotsLeft);
+        const targetMaxChars = Math.min(
+          185000,
+          Math.max(40000, usedChars < 370000 ? 185000 : fairShare)
+        );
+        const compressed = await compressPortfolioImageFile(file, 1080, 0.78, targetMaxChars);
+        if (compressed.length <= 200000 && usedChars + compressed.length <= 750000) {
+          nextPhotos.push(compressed);
         }
-        const totalChars = nextPhotos.reduce((sum, p) => sum + p.length, 0) + compressed.length;
-        if (totalChars > 750000) {
-          setError('Portfolio storage limit reached. Please remove an older photo first.');
-          break;
-        }
-        nextPhotos.push(compressed);
       }
       setWorkPhotos(nextPhotos);
     } catch (err: any) {
@@ -1022,9 +1024,16 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
               ) : (
                 <Plus className="w-3 h-3" />
               )}
-              <span>{portfolioUploading ? 'Adding...' : 'Add Work Photos'}</span>
+              <span>{portfolioUploading ? 'Optimizing...' : 'Add Work Photos'}</span>
             </button>
           </div>
+
+          {portfolioUploading && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-xs font-semibold text-[#001F3F]">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FFA500] shrink-0" />
+              <span>Optimizing &amp; uploading photo...</span>
+            </div>
+          )}
 
           <input
             ref={portfolioInputRef}
@@ -1053,13 +1062,13 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
               {workPhotos.map((uri, idx) => (
                 <div
                   key={`${uri.slice(0, 24)}-${idx}`}
-                  className="relative aspect-square rounded-xl overflow-hidden border border-amber-300 bg-gray-100 group"
+                  className="relative aspect-[4/3] rounded-xl overflow-hidden border border-amber-300 bg-[#001933] group"
                 >
                   <img
                     src={uri}
                     alt={`Work sample ${idx + 1}`}
                     onClick={() => setLightboxPhotoUri(uri)}
-                    className="w-full h-full object-cover cursor-pointer"
+                    className="w-full h-full object-contain cursor-pointer"
                   />
                   <button
                     type="button"

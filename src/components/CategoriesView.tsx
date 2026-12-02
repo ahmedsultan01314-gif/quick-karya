@@ -149,7 +149,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
               </span>
               <span className="inline-flex items-center gap-1 text-[#001F3F] font-bold bg-amber-200/80 hover:bg-amber-300/80 px-2.5 py-1 rounded-lg border border-amber-300">
                 <PhoneCall className="w-3 h-3 text-[#001F3F]" />
-                Instant Dispatch
+                View Artisans
               </span>
             </div>
           </div>

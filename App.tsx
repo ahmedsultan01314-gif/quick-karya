@@ -30,6 +30,7 @@ const StatusBar = ExpoStatusBar as React.ComponentType<{
 }>;
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
 import * as Location from 'expo-location';
 import { CATEGORIES, ORDERED_CATEGORIES, CATEGORY_SUB_ROLES } from './src/data/categories';
 import {
@@ -109,6 +110,192 @@ const AnimatedView = Animated.View as any;
 const AnimatedText = Animated.Text as any;
 
 
+
+type NavOutlineIconName = 'home' | 'register' | 'categories' | 'profile';
+
+function NavOutlineIcon({
+  name,
+  active
+}: {
+  name: NavOutlineIconName;
+  active: boolean;
+}) {
+  const color = active ? '#fbbf24' : '#cbd5e1';
+  const stroke = active ? 2.0 : 1.75;
+
+  if (name === 'home') {
+    return (
+      <View style={styles.navVecBox}>
+        <View
+          style={{
+            position: 'absolute',
+            top: 4.5,
+            left: 0.7,
+            width: 9.6,
+            height: stroke,
+            borderRadius: stroke / 2,
+            backgroundColor: color,
+            transform: [{ rotate: '-39deg' }]
+          }}
+        />
+        <View
+          style={{
+            position: 'absolute',
+            top: 4.5,
+            right: 0.7,
+            width: 9.6,
+            height: stroke,
+            borderRadius: stroke / 2,
+            backgroundColor: color,
+            transform: [{ rotate: '39deg' }]
+          }}
+        />
+        <View
+          style={{
+            position: 'absolute',
+            bottom: 1.5,
+            left: 2.75,
+            width: 12.5,
+            height: 9.1,
+            borderLeftWidth: stroke,
+            borderRightWidth: stroke,
+            borderBottomWidth: stroke,
+            borderBottomLeftRadius: 2,
+            borderBottomRightRadius: 2,
+            borderColor: color
+          }}
+        />
+        <View
+          style={{
+            position: 'absolute',
+            bottom: 1.5,
+            left: 6.75,
+            width: 4.5,
+            height: 5.5,
+            borderTopWidth: stroke,
+            borderLeftWidth: stroke,
+            borderRightWidth: stroke,
+            borderTopLeftRadius: 1,
+            borderTopRightRadius: 1,
+            borderColor: color
+          }}
+        />
+      </View>
+    );
+  }
+
+  if (name === 'register') {
+    return (
+      <View style={styles.navVecBox}>
+        <View
+          style={{
+            position: 'absolute',
+            top: 2.2,
+            left: 3.0,
+            width: 6.4,
+            height: 6.4,
+            borderRadius: 3.2,
+            borderWidth: stroke,
+            borderColor: color
+          }}
+        />
+        <View
+          style={{
+            position: 'absolute',
+            bottom: 2.2,
+            left: 1.0,
+            width: 10.4,
+            height: 6.2,
+            borderTopLeftRadius: 5.2,
+            borderTopRightRadius: 5.2,
+            borderTopWidth: stroke,
+            borderLeftWidth: stroke,
+            borderRightWidth: stroke,
+            borderBottomWidth: 0,
+            borderColor: color
+          }}
+        />
+        <View
+          style={{
+            position: 'absolute',
+            top: 8.2 - stroke / 2,
+            left: 12.0,
+            width: 4.8,
+            height: stroke,
+            borderRadius: stroke / 2,
+            backgroundColor: color
+          }}
+        />
+        <View
+          style={{
+            position: 'absolute',
+            top: 5.8,
+            left: 14.4 - stroke / 2,
+            width: stroke,
+            height: 4.8,
+            borderRadius: stroke / 2,
+            backgroundColor: color
+          }}
+        />
+      </View>
+    );
+  }
+
+  if (name === 'categories') {
+    const cellStyle = {
+      width: 6,
+      height: 6,
+      borderRadius: 1.6,
+      borderWidth: stroke,
+      borderColor: color
+    };
+    return (
+      <View style={styles.navVecGridBox}>
+        <View style={styles.navVecGridRow}>
+          <View style={cellStyle} />
+          <View style={cellStyle} />
+        </View>
+        <View style={styles.navVecGridRow}>
+          <View style={cellStyle} />
+          <View style={cellStyle} />
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.navVecBox}>
+      <View
+        style={{
+          position: 'absolute',
+          top: 2.2,
+          left: 5.6,
+          width: 6.8,
+          height: 6.8,
+          borderRadius: 3.4,
+          borderWidth: stroke,
+          borderColor: color
+        }}
+      />
+      <View
+        style={{
+          position: 'absolute',
+          bottom: 2.2,
+          left: 3.2,
+          width: 11.6,
+          height: 6.4,
+          borderTopLeftRadius: 5.8,
+          borderTopRightRadius: 5.8,
+          borderTopWidth: stroke,
+          borderLeftWidth: stroke,
+          borderRightWidth: stroke,
+          borderBottomWidth: 0,
+          borderColor: color
+        }}
+      />
+    </View>
+  );
+}
 
 // Helper: Haversine distance in km
 function calculateDistanceKm(
@@ -816,68 +1003,6 @@ function NativeApp() {
   const [citySearchText, setCitySearchText] = useState('');
   const [formGpsLoading, setFormGpsLoading] = useState(false);
 
-  // Dedicated Roadside Assistance Screen State
-  const [isHighwaySosOpen, setIsHighwaySosOpen] = useState(false);
-
-  // Quick-dial and WhatsApp triggers for 24/7 Roadside Assistance
-  const handleSosCall = (phone: string, serviceTitle: string) => {
-    triggerCallWorkerNotification(
-      serviceTitle,
-      phone,
-      'Emergency Highway Assistance',
-      currentUser?.name || 'Driver in Distress',
-      currentUser?.phone || ''
-    ).catch(() => {});
-    try {
-      addCallRecord({
-        workerId: `sos_${phone.replace(/[^0-9]/g, '').slice(-6)}`,
-        workerName: serviceTitle,
-        workerCategory: 'Emergency Highway Assistance',
-        workerPhone: phone,
-        type: 'sos',
-        callerId: currentUser?.id,
-        callerName: currentUser?.name || 'Driver in Distress',
-        location: userLocationName
-      });
-    } catch {}
-    Linking.openURL(`tel:${phone}`).catch((err) => {
-      console.warn('SOS dial error:', err);
-    });
-  };
-
-  const handleSosWhatsApp = (phone: string, serviceTitle: string) => {
-    const cleanPhone = phone.replace(/[^0-9]/g, '');
-    const latStr = userCoords.latitude.toFixed(5);
-    const lngStr = userCoords.longitude.toFixed(5);
-    const coords = `${latStr},${lngStr}`;
-    const msg = `🚨 *HIGHWAY SOS (24/7) - ${serviceTitle.toUpperCase()} REQUEST*
-Hello, I am stranded on the highway and need urgent assistance:
-📍 Location: ${userLocationName}
-🌐 GPS Coordinates: ${latStr}, ${lngStr}
-🗺️ Google Maps: https://www.google.com/maps/search/?api=1&query=${coords}
-👤 Driver: ${currentUser?.name || 'Driver in Distress'}
-📱 Phone: ${currentUser?.phone || ''}
-Please dispatch assistance immediately!`;
-
-    try {
-      addCallRecord({
-        workerId: `sos_${cleanPhone.slice(-6)}`,
-        workerName: serviceTitle,
-        workerCategory: 'Emergency Highway Assistance',
-        workerPhone: phone,
-        type: 'sos',
-        callerId: currentUser?.id,
-        callerName: currentUser?.name || 'Driver in Distress',
-        location: userLocationName
-      });
-    } catch {}
-
-    const targetPhone = cleanPhone.startsWith('91') ? cleanPhone : `91${cleanPhone}`;
-    Linking.openURL(`https://wa.me/${targetPhone}?text=${encodeURIComponent(msg)}`).catch((err) => {
-      console.warn('SOS WhatsApp error:', err);
-    });
-  };
-
   // Quick-fill State, City, Pincode using device GPS
   const handleUseGpsInForm = async () => {
     setFormGpsLoading(true);
@@ -1142,12 +1267,6 @@ Please dispatch assistance immediately!`;
         return true;
       }
 
-      // 0.0 If Highway SOS screen is open, close it
-      if (isHighwaySosOpen) {
-        setIsHighwaySosOpen(false);
-        return true;
-      }
-
       // 0.1 If Rating Modal is open, close it
       if (ratingWorker) {
         setRatingWorker(null);
@@ -1223,7 +1342,6 @@ Please dispatch assistance immediately!`;
     isCropModalOpen,
     callingWorker,
     isLocationModalOpen,
-    isHighwaySosOpen,
     currentUser,
     authStep,
     isStateModalOpen,
@@ -1474,6 +1592,67 @@ Please dispatch assistance immediately!`;
     }
   };
 
+  const compressNativeWorkPhoto = async (
+    uri: string,
+    origWidth?: number,
+    origHeight?: number,
+    targetMaxChars = 185000
+  ): Promise<string> => {
+    let workingUri = uri;
+    let imgW = origWidth || 0;
+    let imgH = origHeight || 0;
+
+    if (!imgW || !imgH) {
+      const probed = await ImageManipulator.manipulateAsync(workingUri, [], {
+        compress: 0.9,
+        format: ImageManipulator.SaveFormat.JPEG
+      });
+      workingUri = probed.uri;
+      imgW = probed.width || 1080;
+      imgH = probed.height || 1080;
+    }
+
+    const passes: Array<{ maxDim: number; compress: number }> = [
+      { maxDim: 1080, compress: 0.78 },
+      { maxDim: 1080, compress: 0.62 },
+      { maxDim: 900, compress: 0.54 },
+      { maxDim: 760, compress: 0.46 },
+      { maxDim: 620, compress: 0.38 },
+      { maxDim: 500, compress: 0.32 },
+      { maxDim: 400, compress: 0.26 },
+      { maxDim: 320, compress: 0.22 },
+      { maxDim: 240, compress: 0.2 }
+    ];
+
+    let bestDataUri = '';
+    for (const pass of passes) {
+      const actions: ImageManipulator.Action[] =
+        Math.max(imgW, imgH) > pass.maxDim
+          ? [imgW >= imgH ? { resize: { width: pass.maxDim } } : { resize: { height: pass.maxDim } }]
+          : [];
+
+      const manipulated = await ImageManipulator.manipulateAsync(workingUri, actions, {
+        compress: pass.compress,
+        format: ImageManipulator.SaveFormat.JPEG,
+        base64: true
+      });
+
+      if (!manipulated.base64) continue;
+      const candidate = `data:image/jpeg;base64,${manipulated.base64}`;
+      if (!bestDataUri || candidate.length < bestDataUri.length) {
+        bestDataUri = candidate;
+      }
+      if (candidate.length <= targetMaxChars) {
+        return candidate;
+      }
+    }
+
+    if (!bestDataUri) {
+      throw new Error('Could not optimize selected photo.');
+    }
+    return bestDataUri;
+  };
+
   const handlePickWorkPhoto = async (
     source: 'gallery' | 'camera',
     target: 'register' | 'profile',
@@ -1507,10 +1686,9 @@ Please dispatch assistance immediately!`;
 
       const pickerOptions: ImagePicker.ImagePickerOptions = {
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
-        allowsEditing: true,
-        aspect: [4, 3],
-        quality: 0.35,
-        base64: true
+        allowsEditing: false,
+        quality: 0.9,
+        base64: false
       };
 
       const res =
@@ -1520,35 +1698,41 @@ Please dispatch assistance immediately!`;
 
       if (res.canceled || !res.assets || res.assets.length === 0) return;
       const asset = res.assets[0];
-      if (!asset.base64) {
+      if (!asset.uri) {
         Alert.alert('Photo Error', 'Could not read image data. Please try another photo.');
         return;
       }
-      const dataUri = `data:image/jpeg;base64,${asset.base64}`;
-      if (dataUri.length > 190000) {
-        Alert.alert(
-          'Photo Too Large',
-          'Please crop or choose a smaller work photo (each photo must fit under ~140 KB).'
-        );
-        return;
-      }
+
+      setSavingWorkPhoto(true);
       const existingBytes = currentList.reduce((acc, item) => acc + item.length, 0);
-      if (existingBytes + dataUri.length > 750000) {
-        Alert.alert(
-          'Storage Limit Reached',
-          'Total portfolio photo size reached the cloud limit. Remove an older photo to add a new one.'
-        );
-        return;
-      }
+      const slotsLeft = Math.max(1, 6 - currentList.length);
+      const fairShare = Math.floor((740000 - existingBytes) / slotsLeft);
+      const targetMaxChars = Math.min(
+        185000,
+        Math.max(40000, existingBytes < 370000 ? 185000 : fairShare)
+      );
+
+      const dataUri = await compressNativeWorkPhoto(
+        asset.uri,
+        asset.width,
+        asset.height,
+        targetMaxChars
+      );
 
       const nextList = [...currentList, dataUri];
       if (target === 'profile' && profileWorker) {
         await persistWorkerPortfolioPhotos(profileWorker, nextList);
       } else {
         setRegWorkPhotos(nextList);
+        if (Platform.OS === 'android' && ToastAndroid) {
+          ToastAndroid.show('✓ Work photo optimized & added!', ToastAndroid.SHORT);
+        }
+        setSavingWorkPhoto(false);
       }
-    } catch (err) {
+    } catch (err: any) {
+      setSavingWorkPhoto(false);
       console.warn('Work photo picker error:', err);
+      Alert.alert('Photo Error', err?.message || 'Could not process selected photo.');
     }
   };
 
@@ -2098,20 +2282,12 @@ Please dispatch assistance immediately!`;
         </Modal>
       )}
 
-      {/* TOP EMERGENCY HIGHWAY SOS BAR */}
+      {/* TOP DIRECTORY STATUS BAR */}
       <View style={styles.topEmergencyStrip}>
         <View style={styles.dotRow}>
           <View style={styles.greenDot} />
           <Text style={styles.topStripText}>Free Proximity Contact Directory</Text>
         </View>
-        <TouchableOpacity
-          onPress={() => {
-            setIsHighwaySosOpen(true);
-          }}
-          style={styles.sosButton}
-        >
-          <Text style={styles.sosText}>⚠️ Highway SOS (24/7)</Text>
-        </TouchableOpacity>
       </View>
 
       {/* HEADER WITH BRAND & GPS LOCATION */}
@@ -2542,11 +2718,12 @@ Please dispatch assistance immediately!`;
               <TouchableOpacity
                 style={styles.emergencyActionBtn}
                 onPress={() => {
-                  setIsHighwaySosOpen(true);
+                  setSelectedCategory('Emergency Highway Assistance');
+                  setActiveTab('home');
                 }}
               >
                 <Text style={styles.emergencyActionBtnText}>
-                  Open Roadside Assistance →
+                  View Artisans →
                 </Text>
               </TouchableOpacity>
             </View>
@@ -2632,15 +2809,13 @@ Please dispatch assistance immediately!`;
       {/* TAB 3: WORKER ONBOARDING / REGISTRATION (PURE DIRECTORY FIELDS ONLY) */}
       {activeTab === 'register' && (
         <View style={styles.tabScreenWrapper}>
-          {/* Instagram-Style Navigation Header with Bold Done Action Button */}
+          {/* Navigation Header without Done Button */}
           <View style={styles.instaHeaderBar}>
             <TouchableOpacity onPress={() => setActiveTab('home')} style={styles.instaHeaderLeftBtn} activeOpacity={0.7}>
               <Text style={styles.instaHeaderBackText}>‹ Home</Text>
             </TouchableOpacity>
             <Text style={styles.instaHeaderTitle}>Register Artisan</Text>
-            <TouchableOpacity onPress={handleRegisterSubmit} style={styles.instaHeaderDoneBtn} activeOpacity={0.8}>
-              <Text style={styles.instaHeaderDoneText}>Done</Text>
-            </TouchableOpacity>
+            <View style={{ width: 60 }} />
           </View>
           <ScrollView
             style={styles.listContainer}
@@ -3013,17 +3188,28 @@ Please dispatch assistance immediately!`;
               <View style={styles.workPhotosPickerRow}>
                 <TouchableOpacity
                   style={styles.pickerBtn}
+                  disabled={savingWorkPhoto}
                   onPress={() => handlePickWorkPhoto('gallery', 'register')}
                 >
                   <Text style={styles.pickerBtnText}>🖼️ + Add from Gallery</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.pickerBtn}
+                  disabled={savingWorkPhoto}
                   onPress={() => handlePickWorkPhoto('camera', 'register')}
                 >
                   <Text style={styles.pickerBtnText}>📷 + Take Photo</Text>
                 </TouchableOpacity>
               </View>
+
+              {savingWorkPhoto && (
+                <View style={styles.workPhotoOptimizingBar}>
+                  <ActivityIndicator size="small" color="#FFA500" />
+                  <Text style={styles.workPhotoOptimizingText}>
+                    Optimizing &amp; uploading photo...
+                  </Text>
+                </View>
+              )}
 
               {regWorkPhotos.length === 0 ? (
                 <View style={styles.workPhotosEmptyBox}>
@@ -3043,7 +3229,7 @@ Please dispatch assistance immediately!`;
                         <Image
                           source={{ uri }}
                           style={styles.workPhotoThumbImg}
-                          resizeMode="cover"
+                          resizeMode="contain"
                         />
                       </TouchableOpacity>
                       <TouchableOpacity
@@ -3398,7 +3584,7 @@ Please dispatch assistance immediately!`;
                     🖼️ Work Photos / Portfolio ({(activeWorkerProfile.workPhotos || []).length}/6)
                   </Text>
                   {savingWorkPhoto && (
-                    <Text style={styles.profilePortfolioSaving}>Saving...</Text>
+                    <Text style={styles.profilePortfolioSaving}>Optimizing...</Text>
                   )}
                 </View>
 
@@ -3419,6 +3605,15 @@ Please dispatch assistance immediately!`;
                   </TouchableOpacity>
                 </View>
 
+                {savingWorkPhoto && (
+                  <View style={styles.workPhotoOptimizingBar}>
+                    <ActivityIndicator size="small" color="#FFA500" />
+                    <Text style={styles.workPhotoOptimizingText}>
+                      Optimizing &amp; uploading photo...
+                    </Text>
+                  </View>
+                )}
+
                 {(activeWorkerProfile.workPhotos || []).length === 0 ? (
                   <View style={styles.workPhotosEmptyBox}>
                     <Text style={styles.workPhotosEmptyText}>
@@ -3437,7 +3632,7 @@ Please dispatch assistance immediately!`;
                           <Image
                             source={{ uri }}
                             style={styles.workPhotoThumbImg}
-                            resizeMode="cover"
+                            resizeMode="contain"
                           />
                         </TouchableOpacity>
                         <TouchableOpacity
@@ -3848,14 +4043,6 @@ Please dispatch assistance immediately!`;
                 </View>
                 <Text style={styles.settingsToggleOn}>ENABLED ✓</Text>
               </View>
-              <View style={styles.settingsDivider} />
-              <View style={styles.settingsRow}>
-                <View style={styles.settingsRowTextCol}>
-                  <Text style={styles.settingsRowLabel}>24/7 Highway SOS Alerts</Text>
-                  <Text style={styles.settingsRowSub}>Emergency roadside breakdown priority dispatch</Text>
-                </View>
-                <Text style={styles.settingsToggleOn}>ENABLED ✓</Text>
-              </View>
             </View>
 
             {/* Location & GPS Sharing Preferences */}
@@ -3979,7 +4166,7 @@ Please dispatch assistance immediately!`;
       )}
 
       {/* FIXED BOTTOM NAVIGATION BAR */}
-      {/* FIXED BOTTOM NAVIGATION BAR WITH 3D STYLED ICONS IN DEEP NAVY BLUE */}
+      {/* FIXED BOTTOM NAVIGATION BAR WITH CRISP OUTLINE VECTOR ICONS */}
       <View style={styles.bottomNavContainer}>
         {/* Tab 1: Home (Proximity Directory) */}
         <TouchableOpacity
@@ -3993,14 +4180,10 @@ Please dispatch assistance immediately!`;
               (activeTab === 'workers' || activeTab === 'home') && styles.nav3dBadgeActive
             ]}
           >
-            <Text
-              style={[
-                styles.navEmoji,
-                (activeTab === 'workers' || activeTab === 'home') && styles.navEmojiActive
-              ]}
-            >
-              🏠
-            </Text>
+            <NavOutlineIcon
+              name="home"
+              active={activeTab === 'workers' || activeTab === 'home'}
+            />
           </View>
           <Text
             style={[
@@ -4025,14 +4208,7 @@ Please dispatch assistance immediately!`;
               activeTab === 'register' && styles.nav3dBadgeActive
             ]}
           >
-            <Text
-              style={[
-                styles.navEmoji,
-                activeTab === 'register' && styles.navEmojiActive
-              ]}
-            >
-              ➕
-            </Text>
+            <NavOutlineIcon name="register" active={activeTab === 'register'} />
           </View>
           <Text
             style={[
@@ -4057,14 +4233,7 @@ Please dispatch assistance immediately!`;
               activeTab === 'categories' && styles.nav3dBadgeActive
             ]}
           >
-            <Text
-              style={[
-                styles.navEmoji,
-                activeTab === 'categories' && styles.navEmojiActive
-              ]}
-            >
-              ⊞
-            </Text>
+            <NavOutlineIcon name="categories" active={activeTab === 'categories'} />
           </View>
           <Text
             style={[
@@ -4077,49 +4246,45 @@ Please dispatch assistance immediately!`;
           {activeTab === 'categories' && <View style={styles.navActiveIndicator} />}
         </TouchableOpacity>
 
-        {/* Tab 4: My Profile */}
+        {/* Tab 4: Profile */}
         <TouchableOpacity
           style={styles.navTabButton}
           onPress={() => setActiveTab('profile')}
           activeOpacity={0.8}
         >
-          {userProfilePhoto ? (
-            <View
-              style={[
-                styles.navProfileAvatarFrame,
-                activeTab === 'profile' && styles.navProfileAvatarFrameActive
-              ]}
-            >
-              <Image
-                source={{ uri: userProfilePhoto }}
-                style={styles.navProfileAvatarImg}
-                resizeMode="cover"
-              />
-            </View>
-          ) : (
-            <View
-              style={[
-                styles.nav3dBadge,
-                activeTab === 'profile' && styles.nav3dBadgeActive
-              ]}
-            >
-              <Text
+          <View style={styles.navIconWrapper}>
+            {userProfilePhoto ? (
+              <View
                 style={[
-                  styles.navEmoji,
-                  activeTab === 'profile' && styles.navEmojiActive
+                  styles.navProfileAvatarFrame,
+                  activeTab === 'profile' && styles.navProfileAvatarFrameActive
                 ]}
               >
-                👤
-              </Text>
-            </View>
-          )}
+                <Image
+                  source={{ uri: userProfilePhoto }}
+                  style={styles.navProfileAvatarImg}
+                  resizeMode="cover"
+                />
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.nav3dBadge,
+                  activeTab === 'profile' && styles.nav3dBadgeActive
+                ]}
+              >
+                <NavOutlineIcon name="profile" active={activeTab === 'profile'} />
+              </View>
+            )}
+            {currentUser && !userProfilePhoto && <View style={styles.navProfileOnlineDot} />}
+          </View>
           <Text
             style={[
               styles.navTabLabel,
               activeTab === 'profile' && styles.navTabLabelActive
             ]}
           >
-            My Profile
+            Profile
           </Text>
           {activeTab === 'profile' && <View style={styles.navActiveIndicator} />}
         </TouchableOpacity>
@@ -4574,7 +4739,7 @@ Please dispatch assistance immediately!`;
                         <Image
                           source={{ uri }}
                           style={styles.detailWorkPhotoImg}
-                          resizeMode="cover"
+                          resizeMode="contain"
                         />
                       </TouchableOpacity>
                     ))}
@@ -4812,260 +4977,6 @@ Please dispatch assistance immediately!`;
             </View>
           </View>
         </View>
-      </Modal>
-
-      {/* DEDICATED HIGHWAY SOS (24/7) ROADSIDE ASSISTANCE SCREEN */}
-      <Modal
-        visible={isHighwaySosOpen}
-        animationType="slide"
-        transparent={false}
-        onRequestClose={() => setIsHighwaySosOpen(false)}
-      >
-        <SafeAreaView style={styles.sosScreenContainer} edges={['top', 'bottom', 'left', 'right']}>
-          <StatusBar style="light" backgroundColor="#991b1b" translucent={false} />
-
-          {/* SOS TOP BAR */}
-          <View style={styles.sosScreenHeader}>
-            <View style={styles.sosScreenHeaderLeft}>
-              <View style={styles.sosScreenHeaderIconBox}>
-                <Text style={styles.sosScreenHeaderIconText}>🚨</Text>
-              </View>
-              <View>
-                <View style={styles.sosLivePill}>
-                  <View style={styles.sosLiveDot} />
-                  <Text style={styles.sosLivePillText}>24/7 HIGHWAY RESCUE</Text>
-                </View>
-                <Text style={styles.sosScreenHeaderTitle}>Roadside Assistance</Text>
-                <Text style={styles.sosScreenHeaderSubtitle}>
-                  Towing, Mobile Mechanic & Fuel Delivery
-                </Text>
-              </View>
-            </View>
-
-            <TouchableOpacity
-              style={styles.sosScreenCloseBtn}
-              onPress={() => setIsHighwaySosOpen(false)}
-            >
-              <Text style={styles.sosScreenCloseBtnText}>✕</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* QUICK HELPLINES BAR */}
-          <View style={styles.sosHelplinesRow}>
-            <TouchableOpacity
-              style={styles.sosHelplineBtn}
-              onPress={() => Linking.openURL('tel:1033')}
-            >
-              <Text style={styles.sosHelplineBtnText}>📞 NHAI Highway: 1033</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.sosHelplineBtn, styles.sosHelplineBtnRed]}
-              onPress={() => Linking.openURL('tel:112')}
-            >
-              <Text style={styles.sosHelplineBtnText}>🚨 National SOS: 112</Text>
-            </TouchableOpacity>
-          </View>
-
-          <ScrollView
-            style={styles.sosScreenScroll}
-            contentContainerStyle={styles.sosScreenScrollContent}
-          >
-            {/* LIVE BREAKDOWN GPS CARD */}
-            <View style={styles.sosLocationCard}>
-              <View style={styles.sosLocationCardTop}>
-                <Text style={styles.sosLocationCardTitle}>📍 Live Breakdown Location</Text>
-                <TouchableOpacity
-                  style={styles.sosCopyGpsBtn}
-                  onPress={() => {
-                    const coords = `${userCoords.latitude.toFixed(5)}, ${userCoords.longitude.toFixed(5)}`;
-                    if (ToastAndroid?.show) {
-                      ToastAndroid.show(`GPS: ${coords} (${userLocationName})`, ToastAndroid.LONG);
-                    } else {
-                      Alert.alert('GPS Location', `Coordinates: ${coords}\nLocation: ${userLocationName}`);
-                    }
-                  }}
-                >
-                  <Text style={styles.sosCopyGpsBtnText}>📋 View / Share GPS</Text>
-                </TouchableOpacity>
-              </View>
-              <Text style={styles.sosLocationNameText}>{userLocationName}</Text>
-              <Text style={styles.sosLocationCoordsText}>
-                Coordinates: {userCoords.latitude.toFixed(5)}, {userCoords.longitude.toFixed(5)}
-              </Text>
-              <Text style={styles.sosLocationHintText}>
-                Share these exact coordinates with rescue mechanics & towing dispatchers so they locate you easily on the highway.
-              </Text>
-            </View>
-
-            {/* SECTION: EMERGENCY HIGHWAY SERVICES */}
-            <Text style={styles.sosSectionHeading}>
-              EMERGENCY HIGHWAY SERVICES (QUICK DIAL & WHATSAPP)
-            </Text>
-
-            {/* SERVICE 1: TOWING SUPPORT */}
-            <View style={styles.sosServiceCard}>
-              <View style={styles.sosServiceCardHeader}>
-                <View style={[styles.sosServiceIconBox, { backgroundColor: '#fef3c7' }]}>
-                  <Text style={styles.sosServiceIconEmoji}>🚛</Text>
-                </View>
-                <View style={styles.sosServiceInfo}>
-                  <View style={styles.sosServiceTitleRow}>
-                    <Text style={styles.sosServiceTitle}>Towing Support</Text>
-                    <Text style={styles.sosServiceHindi}>टोइंग सहायता</Text>
-                  </View>
-                  <View style={styles.sosResponseBadge}>
-                    <Text style={styles.sosResponseBadgeText}>⚡ 15–30 Min Rapid Dispatch</Text>
-                  </View>
-                </View>
-              </View>
-              <Text style={styles.sosServiceDesc}>
-                24/7 Flatbed towing, hydraulic crane recovery, highway ditch winch & pull-out for cars, SUVs, and commercial trucks.
-              </Text>
-              <View style={styles.sosActionRow}>
-                <TouchableOpacity
-                  style={styles.sosCallBtn}
-                  onPress={() => handleSosCall('+919862154321', 'Towing Support')}
-                >
-                  <Text style={styles.sosCallBtnText}>📞 Call Towing</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.sosWhatsAppBtn}
-                  onPress={() => handleSosWhatsApp('+919862154321', 'Towing Support')}
-                >
-                  <Text style={styles.sosWhatsAppBtnText}>💬 WhatsApp SOS</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            {/* SERVICE 2: ON-SPOT MECHANIC */}
-            <View style={styles.sosServiceCard}>
-              <View style={styles.sosServiceCardHeader}>
-                <View style={[styles.sosServiceIconBox, { backgroundColor: '#dbeafe' }]}>
-                  <Text style={styles.sosServiceIconEmoji}>🔧</Text>
-                </View>
-                <View style={styles.sosServiceInfo}>
-                  <View style={styles.sosServiceTitleRow}>
-                    <Text style={styles.sosServiceTitle}>On-Spot Mechanic</Text>
-                    <Text style={styles.sosServiceHindi}>ऑन-स्पॉट मैकेनिक</Text>
-                  </View>
-                  <View style={styles.sosResponseBadge}>
-                    <Text style={styles.sosResponseBadgeText}>⚡ Mobile Garage Van Dispatch</Text>
-                  </View>
-                </View>
-              </View>
-              <Text style={styles.sosServiceDesc}>
-                Highway tyre puncture repair, spare replacement, battery jump start, radiator overheating, clutch & brake troubleshooting.
-              </Text>
-              <View style={styles.sosActionRow}>
-                <TouchableOpacity
-                  style={styles.sosCallBtn}
-                  onPress={() => handleSosCall('+919862154322', 'On-Spot Mechanic')}
-                >
-                  <Text style={styles.sosCallBtnText}>📞 Call Mechanic</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.sosWhatsAppBtn}
-                  onPress={() => handleSosWhatsApp('+919862154322', 'On-Spot Mechanic')}
-                >
-                  <Text style={styles.sosWhatsAppBtnText}>💬 WhatsApp SOS</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            {/* SERVICE 3: FUEL DELIVERY */}
-            <View style={styles.sosServiceCard}>
-              <View style={styles.sosServiceCardHeader}>
-                <View style={[styles.sosServiceIconBox, { backgroundColor: '#d1fae5' }]}>
-                  <Text style={styles.sosServiceIconEmoji}>⛽</Text>
-                </View>
-                <View style={styles.sosServiceInfo}>
-                  <View style={styles.sosServiceTitleRow}>
-                    <Text style={styles.sosServiceTitle}>Fuel Delivery</Text>
-                    <Text style={styles.sosServiceHindi}>इंधन डिलीवरी</Text>
-                  </View>
-                  <View style={styles.sosResponseBadge}>
-                    <Text style={styles.sosResponseBadgeText}>⚡ Rapid Canister Delivery</Text>
-                  </View>
-                </View>
-              </View>
-              <Text style={styles.sosServiceDesc}>
-                Emergency 5L–10L sealed petrol or diesel delivered directly to your stalled vehicle on the highway.
-              </Text>
-              <View style={styles.sosActionRow}>
-                <TouchableOpacity
-                  style={styles.sosCallBtn}
-                  onPress={() => handleSosCall('+919862154323', 'Fuel Delivery')}
-                >
-                  <Text style={styles.sosCallBtnText}>📞 Call Fuel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.sosWhatsAppBtn}
-                  onPress={() => handleSosWhatsApp('+919862154323', 'Fuel Delivery')}
-                >
-                  <Text style={styles.sosWhatsAppBtnText}>💬 WhatsApp SOS</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            {/* INDEPENDENT REGISTERED HIGHWAY RESCUE TEAMS */}
-            <View style={styles.sosRescueHeaderRow}>
-              <Text style={styles.sosSectionHeading}>
-                INDEPENDENT HIGHWAY RESCUE ARTISANS ({areaScopedWorkers.filter(w => w.category === 'Emergency Highway Assistance').length})
-              </Text>
-              <Text style={styles.sosDirectTag}>Direct Phone Call</Text>
-            </View>
-
-            {areaScopedWorkers.filter(w => w.category === 'Emergency Highway Assistance').length > 0 ? (
-              areaScopedWorkers
-                .filter(w => w.category === 'Emergency Highway Assistance')
-                .map((worker) => (
-                  <View key={worker.id} style={styles.sosWorkerCard}>
-                    <View style={styles.sosWorkerInfo}>
-                      <Text style={styles.sosWorkerName}>{worker.name}</Text>
-                      <Text style={styles.sosWorkerSub}>
-                        {worker.city}, {worker.state} • {worker.experience} yrs exp
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.sosWorkerCallBtn}
-                      onPress={() => handleCall(worker.phone, worker.name, worker.category)}
-                    >
-                      <Text style={styles.sosWorkerCallBtnText}>📞 Call</Text>
-                    </TouchableOpacity>
-                  </View>
-                ))
-            ) : (
-              /* CLEAN EMPTY STATE - Zero fake or dummy listings */
-              <View style={styles.sosCleanEmptyCard}>
-                <Text style={styles.sosCleanEmptyIcon}>✓</Text>
-                <Text style={styles.sosCleanEmptyTitle}>0 Independent Rescue Teams in Sector</Text>
-                <Text style={styles.sosCleanEmptyDesc}>
-                  No independent roadside workers currently registered here. Zero dummy profiles maintained. Use our 24/7 Rapid Emergency Dispatch services above or National Highway Helpline 1033.
-                </Text>
-                <TouchableOpacity
-                  style={styles.sosRegisterTeamBtn}
-                  onPress={() => {
-                    setIsHighwaySosOpen(false);
-                    setRegCategory('Emergency Highway Assistance');
-                    setActiveTab('register');
-                  }}
-                >
-                  <Text style={styles.sosRegisterTeamBtnText}>➕ Register as Highway Rescue Team</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </ScrollView>
-
-          {/* BOTTOM CLOSE BAR */}
-          <View style={styles.sosBottomBar}>
-            <TouchableOpacity
-              style={styles.sosBottomCloseBtn}
-              onPress={() => setIsHighwaySosOpen(false)}
-            >
-              <Text style={styles.sosBottomCloseBtnText}>Close Roadside Assistance</Text>
-            </TouchableOpacity>
-          </View>
-        </SafeAreaView>
       </Modal>
 
       {/* NATIVE CALL & WHATSAPP GPS DISPATCH MODAL (WEB CallModal PARITY) */}
@@ -5627,23 +5538,6 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '700',
     letterSpacing: 0.3
-  },
-  instaHeaderDoneBtn: {
-    backgroundColor: '#FFA500',
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    borderRadius: 18,
-    shadowColor: '#FFA500',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.35,
-    shadowRadius: 3,
-    elevation: 3
-  },
-  instaHeaderDoneText: {
-    color: '#001F3F',
-    fontSize: 14,
-    fontWeight: '800',
-    letterSpacing: 0.5
   },
   profileHeaderSettingsBtn: {
     backgroundColor: '#002b54',
@@ -6873,7 +6767,7 @@ const styles = StyleSheet.create({
     fontWeight: '600'
   },
 
-  /* BOTTOM NAVIGATION BAR IN DEEP NAVY BLUE #001F3F WITH 3D ICONS */
+  /* BOTTOM NAVIGATION BAR IN DEEP NAVY BLUE #001F3F WITH OUTLINE VECTOR ICONS */
   bottomNavContainer: {
     position: 'absolute',
     bottom: 0,
@@ -6881,7 +6775,7 @@ const styles = StyleSheet.create({
     right: 0,
     height: 66,
     backgroundColor: '#001F3F',
-    borderTopWidth: 1.5,
+    borderTopWidth: 1,
     borderTopColor: '#0a2e5c',
     flexDirection: 'row',
     alignItems: 'center',
@@ -6899,33 +6793,48 @@ const styles = StyleSheet.create({
     paddingVertical: 4
   },
   nav3dBadge: {
-    width: 36,
+    width: 34,
     height: 32,
-    borderRadius: 10,
-    backgroundColor: '#0a2e5c',
+    borderRadius: 11,
+    backgroundColor: '#08254a',
     borderWidth: 1,
-    borderColor: '#1e4d8c',
+    borderColor: 'rgba(30, 77, 140, 0.55)',
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
+    shadowOpacity: 0.35,
     shadowRadius: 2,
-    elevation: 4
+    elevation: 3
   },
   nav3dBadgeActive: {
     backgroundColor: '#133d73',
-    borderColor: '#FFA500',
+    borderColor: '#fbbf24',
     borderWidth: 1.5,
-    shadowColor: '#FFA500',
-    shadowOpacity: 0.5,
+    shadowColor: '#fbbf24',
+    shadowOpacity: 0.45,
     shadowRadius: 4,
     elevation: 6
   },
+  navVecBox: {
+    width: 18,
+    height: 18,
+    position: 'relative'
+  },
+  navVecGridBox: {
+    width: 18,
+    height: 18,
+    padding: 2,
+    justifyContent: 'space-between'
+  },
+  navVecGridRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between'
+  },
   navProfileAvatarFrame: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     borderWidth: 1.5,
     borderColor: '#94a3b8',
     overflow: 'hidden',
@@ -6934,28 +6843,32 @@ const styles = StyleSheet.create({
     backgroundColor: '#001F3F'
   },
   navProfileAvatarFrameActive: {
-    borderColor: '#FFA500',
+    borderColor: '#fbbf24',
     borderWidth: 2,
-    shadowColor: '#FFA500',
+    shadowColor: '#fbbf24',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.6,
     shadowRadius: 3,
     elevation: 4
   },
   navProfileAvatarImg: {
-    width: 30,
-    height: 30,
-    borderRadius: 15
+    width: 26,
+    height: 26,
+    borderRadius: 13
+  },
+  navProfileOnlineDot: {
+    position: 'absolute',
+    top: -1.5,
+    right: -2.5,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#FFA500',
+    borderWidth: 1.5,
+    borderColor: '#001F3F'
   },
   navIconWrapper: {
     position: 'relative'
-  },
-  navEmoji: {
-    fontSize: 16,
-    opacity: 0.75
-  },
-  navEmojiActive: {
-    opacity: 1
   },
   navCountBadge: {
     position: 'absolute',
@@ -6987,27 +6900,27 @@ const styles = StyleSheet.create({
   },
   navCenterBadgeActive: {
     backgroundColor: '#133d73',
-    borderColor: '#FFA500',
+    borderColor: '#fbbf24',
     borderWidth: 1.5
   },
   navCenterBadgeText: {
     fontSize: 15
   },
   navTabLabel: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#94a3b8',
+    fontSize: 10.5,
+    fontWeight: '500',
+    color: '#cbd5e1',
     marginTop: 2
   },
   navTabLabelActive: {
-    color: '#FFD700',
-    fontWeight: '800'
+    color: '#fbbf24',
+    fontWeight: '700'
   },
   navActiveIndicator: {
-    width: 18,
+    width: 20,
     height: 2.5,
     borderRadius: 1.5,
-    backgroundColor: '#FFA500',
+    backgroundColor: '#fbbf24',
     marginTop: 2
   },
   cardSubRoleText: {
@@ -9891,6 +9804,23 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 8
   },
+  workPhotoOptimizingBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FCD34D',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 8
+  },
+  workPhotoOptimizingText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#001F3F'
+  },
   workPhotosEmptyBox: {
     backgroundColor: '#f9fafb',
     borderRadius: 10,
@@ -9913,12 +9843,12 @@ const styles = StyleSheet.create({
   },
   workPhotoThumbWrap: {
     width: '31%',
-    aspectRatio: 1,
+    aspectRatio: 4 / 3,
     borderRadius: 10,
     overflow: 'hidden',
     borderWidth: 1.5,
     borderColor: '#FFA500',
-    backgroundColor: '#001F3F',
+    backgroundColor: '#001933',
     position: 'relative'
   },
   workPhotoThumbTouch: {
@@ -9976,12 +9906,12 @@ const styles = StyleSheet.create({
   },
   detailWorkPhotoItem: {
     width: '31%',
-    aspectRatio: 1,
+    aspectRatio: 4 / 3,
     borderRadius: 10,
     overflow: 'hidden',
     borderWidth: 1.5,
     borderColor: '#FFA500',
-    backgroundColor: '#001F3F'
+    backgroundColor: '#001428'
   },
   detailWorkPhotoImg: {
     width: '100%',

@@ -20,7 +20,6 @@ import { AuthModal } from './components/AuthModal';
 import { ProfileView } from './components/ProfileView';
 import { RatingModal } from './components/RatingModal';
 import { WorkerDetailModal } from './components/WorkerDetailModal';
-import { HighwaySosModal } from './components/HighwaySosModal';
 import { SettingsView } from './components/SettingsView';
 import { NotificationToast } from './components/NotificationToast';
 import { CityCoord, KNOWN_LOCATIONS, scopeWorkersByArea } from './utils/geo';
@@ -49,7 +48,6 @@ export default function App() {
   const [ratingWorker, setRatingWorker] = useState<WorkerProfile | null>(null);
   const [detailWorker, setDetailWorker] = useState<WorkerProfile | null>(null);
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
-  const [isHighwaySosOpen, setIsHighwaySosOpen] = useState(false);
 
   // Authentication State
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
@@ -284,10 +282,6 @@ export default function App() {
   // Handle browser back button smoothly for Web/PWA
   useEffect(() => {
     const handlePopState = () => {
-      if (isHighwaySosOpen) {
-        setIsHighwaySosOpen(false);
-        return;
-      }
       if (isLocationModalOpen) {
         setIsLocationModalOpen(false);
         return;
@@ -308,7 +302,7 @@ export default function App() {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [isHighwaySosOpen, isLocationModalOpen, callingWorker, selectedCategory, activeTab]);
+  }, [isLocationModalOpen, callingWorker, selectedCategory, activeTab]);
 
   const handleSelectManualLocation = (loc: CityCoord) => {
     setUserLocation({
@@ -327,10 +321,6 @@ export default function App() {
   };
 
   const handleSelectCategoryFromCategories = (cat: ServiceCategory) => {
-    if (cat === 'Emergency Highway Assistance') {
-      setIsHighwaySosOpen(true);
-      return;
-    }
     setSelectedCategory(cat);
     setActiveTab('home');
   };
@@ -416,8 +406,6 @@ export default function App() {
           userLocation={userLocation}
           onOpenLocationModal={() => setIsLocationModalOpen(true)}
           onRefreshGps={requestLiveGps}
-          onSelectCategory={handleSelectCategoryFromCategories}
-          onOpenHighwaySos={() => setIsHighwaySosOpen(true)}
         />
 
         {/* Main Body content according to Active Tab */}
@@ -601,16 +589,6 @@ export default function App() {
             }
             fetchWorkers();
           }}
-        />
-
-        {/* Dedicated Highway SOS (24/7) Roadside Assistance Screen */}
-        <HighwaySosModal
-          isOpen={isHighwaySosOpen}
-          onClose={() => setIsHighwaySosOpen(false)}
-          userLocation={userLocation}
-          currentUser={currentUser}
-          emergencyWorkers={areaWorkers.filter((w) => w.category === 'Emergency Highway Assistance')}
-          onCallWorker={(w) => setCallingWorker(w)}
         />
 
         {/* Global In-App Activity & Local Notification Banner */}
