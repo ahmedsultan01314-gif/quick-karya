@@ -48,8 +48,7 @@ import {
   WorkerReview,
   CallLogRecord,
   DriverSubCategory,
-  DriverVehicleType,
-  WorkerNotification
+  DriverVehicleType
 } from './src/types';
 import {
   auth,
@@ -71,8 +70,6 @@ import {
   purgeLocalStorageArtifacts,
   signInWithEmail,
   signUpWithEmail,
-  subscribeWorkerNotificationsFromCloud,
-  markWorkerNotificationReadInCloud,
   sanitizeWorkPhotos
 } from './src/firebase';
 import {
@@ -83,7 +80,6 @@ import {
 import {
   setupNotifications,
   registerForWorkerPushTokenAsync,
-  triggerIncomingWorkerLocalNotification,
   triggerRegistrationNotification,
   triggerCallWorkerNotification
 } from './src/utils/notifications';
@@ -346,11 +342,6 @@ function NativeApp() {
   const [authShowPassword, setAuthShowPassword] = useState(false);
   const [authEmailLoading, setAuthEmailLoading] = useState(false);
 
-  // Worker Incoming Work Alerts ("Quick Karya se kaam aaya!")
-  const [workerNotifications, setWorkerNotifications] = useState<WorkerNotification[]>([]);
-  const seenWorkerNotifIdsRef = useRef<Set<string>>(new Set());
-  const hasLoadedInitialNotifsRef = useRef(false);
-
   // Interactive Photo Crop, Zoom & Framing Modal State
   const [isCropModalOpen, setIsCropModalOpen] = useState(false);
   const [cropSourceUri, setCropSourceUri] = useState<string | null>(null);
@@ -410,7 +401,6 @@ function NativeApp() {
       return [];
     }
   });
-  const [isProfileCallHistoryExpanded, setIsProfileCallHistoryExpanded] = useState(false);
   const [isSettingsCallHistoryExpanded, setIsSettingsCallHistoryExpanded] = useState(false);
   const [lightboxPhotoUri, setLightboxPhotoUri] = useState<string | null>(null);
 
@@ -821,9 +811,6 @@ function NativeApp() {
       console.warn('AsyncStorage logout error:', e);
     }
     setCurrentUser(null);
-    setWorkerNotifications([]);
-    seenWorkerNotifIdsRef.current.clear();
-    hasLoadedInitialNotifsRef.current = false;
     setLoginName('');
     setLoginPhone('');
     setLoginEmail('');
@@ -996,7 +983,8 @@ function NativeApp() {
     }
   }, [categoryScrollArrowAnim]);
 
-  // State & City Selector Modals & Search query in Modals
+  // Category, State & City Selector Modals & Search query in Modals
+  const [isAllCategoriesModalOpen, setIsAllCategoriesModalOpen] = useState(false);
   const [isStateModalOpen, setIsStateModalOpen] = useState(false);
   const [isCityModalOpen, setIsCityModalOpen] = useState(false);
   const [stateSearchText, setStateSearchText] = useState('');
@@ -1182,63 +1170,6 @@ function NativeApp() {
     };
   }, [currentUser?.id, currentUser?.phone, currentUser?.workerId, regPhone, workers.length]);
 
-  // Subscribe to real-time incoming worker job alerts ("Quick Karya se kaam aaya!")
-  useEffect(() => {
-    if (!currentUser) {
-      setWorkerNotifications([]);
-      hasLoadedInitialNotifsRef.current = false;
-      seenWorkerNotifIdsRef.current.clear();
-      return;
-    }
-
-    const cleanUserPhone = normalizePhone10(currentUser.phone || regPhone);
-    const matchedWorker = workers.find(
-      (w) =>
-        (currentUser.workerId && w.workerId === currentUser.workerId) ||
-        (cleanUserPhone && normalizePhone10(w.phone) === cleanUserPhone) ||
-        (w as any).userId === currentUser.id
-    );
-    const targetPhone = currentUser.phone || matchedWorker?.phone || regPhone;
-    const targetWorkerId = matchedWorker?.id || currentUser.workerId;
-
-    if (!targetPhone && !targetWorkerId) {
-      setWorkerNotifications([]);
-      return;
-    }
-
-    const unsubscribe = subscribeWorkerNotificationsFromCloud(
-      targetPhone,
-      targetWorkerId,
-      (notifs) => {
-        setWorkerNotifications(notifs);
-        if (!hasLoadedInitialNotifsRef.current) {
-          notifs.forEach((n) => seenWorkerNotifIdsRef.current.add(n.id));
-          hasLoadedInitialNotifsRef.current = true;
-          return;
-        }
-        for (const n of notifs) {
-          if (!seenWorkerNotifIdsRef.current.has(n.id)) {
-            seenWorkerNotifIdsRef.current.add(n.id);
-            if (!n.read) {
-              setActiveCallAlert({
-                workerName: n.customerName || 'Customer',
-                category: n.workerCategory || 'Service',
-                icon: '🔔',
-                title: n.title || '🔔 Quick Karya se kaam aaya!',
-                message: n.message
-              });
-              triggerIncomingWorkerLocalNotification(n).catch(() => {});
-            }
-          }
-        }
-      }
-    );
-
-    return () => {
-      if (typeof unsubscribe === 'function') unsubscribe();
-    };
-  }, [currentUser, regPhone, workers]);
-
   // Handle hardware Back button on Android smoothly without abrupt app exit
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -1293,6 +1224,10 @@ function NativeApp() {
       }
 
       // 1. If any modal is open, close it first
+      if (isAllCategoriesModalOpen) {
+        setIsAllCategoriesModalOpen(false);
+        return true;
+      }
       if (isStateModalOpen) {
         setIsStateModalOpen(false);
         return true;
@@ -1344,6 +1279,7 @@ function NativeApp() {
     isLocationModalOpen,
     currentUser,
     authStep,
+    isAllCategoriesModalOpen,
     isStateModalOpen,
     isCityModalOpen,
     selectedCategory,
@@ -2951,7 +2887,11 @@ function NativeApp() {
               {/* 3. Service Category */}
               <View style={styles.categoryLabelRow}>
                 <Text style={styles.inputLabelNoMargin}>Service Category *</Text>
-                <View style={styles.categoryScrollIndicatorHint}>
+                <TouchableOpacity
+                  style={styles.categoryScrollIndicatorHint}
+                  activeOpacity={0.75}
+                  onPress={() => setIsAllCategoriesModalOpen(true)}
+                >
                   <Text style={styles.scrollIndicatorDots}>•••</Text>
                   <AnimatedText
                     style={[
@@ -2961,8 +2901,8 @@ function NativeApp() {
                   >
                     →
                   </AnimatedText>
-                  <Text style={styles.scrollIndicatorLabel}>Scroll for more</Text>
-                </View>
+                  <Text style={styles.scrollIndicatorLabel}>View All ({CATEGORIES.length})</Text>
+                </TouchableOpacity>
               </View>
 
               <View style={styles.categoryScrollContainer}>
@@ -3010,13 +2950,11 @@ function NativeApp() {
                   })}
                 </ScrollView>
 
-                {/* Subtle Right-Arrow Scroll Indicator Button */}
+                {/* Open Full All-Categories View Button */}
                 <TouchableOpacity
                   style={styles.categoryRightArrowBtn}
                   activeOpacity={0.7}
-                  onPress={() => {
-                    categoryScrollRef.current?.scrollTo({ x: 340, animated: true });
-                  }}
+                  onPress={() => setIsAllCategoriesModalOpen(true)}
                 >
                   <AnimatedView
                     style={[
@@ -3089,7 +3027,7 @@ function NativeApp() {
                   disabled={formGpsLoading}
                 >
                   <Text style={styles.gpsAutoFillBtnText}>
-                    {formGpsLoading ? '📍 Locating...' : '📍 Use GPS Location'}
+                    {formGpsLoading ? '📍 Locating...' : '📍 Use Current Location'}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -3255,6 +3193,94 @@ function NativeApp() {
               </TouchableOpacity>
             </View>
           )}
+
+          {/* ALL CATEGORIES PICKER MODAL */}
+          <Modal
+            visible={isAllCategoriesModalOpen}
+            animationType="slide"
+            transparent={true}
+            onRequestClose={() => setIsAllCategoriesModalOpen(false)}
+          >
+            <TouchableOpacity
+              style={styles.modalOverlay}
+              activeOpacity={1}
+              onPress={() => setIsAllCategoriesModalOpen(false)}
+            >
+              <TouchableOpacity
+                activeOpacity={1}
+                onPress={() => {}}
+                style={styles.modalContent}
+              >
+                <View style={styles.modalHeader}>
+                  <View>
+                    <Text style={styles.modalTitle}>
+                      All Service Categories ({CATEGORIES.length})
+                    </Text>
+                    <Text style={{ fontSize: 11, color: '#FFD700', marginTop: 2 }}>
+                      Tap any category to select
+                    </Text>
+                  </View>
+                  <TouchableOpacity onPress={() => setIsAllCategoriesModalOpen(false)}>
+                    <Text style={styles.modalCloseText}>✕ Close</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <ScrollView
+                  style={styles.modalList}
+                  showsVerticalScrollIndicator={false}
+                >
+                  <View style={styles.allCategoriesGrid}>
+                    {CATEGORIES.map((c) => {
+                      const isSelected = regCategory === c.name;
+                      return (
+                        <TouchableOpacity
+                          key={`all-modal-cat-${c.id}`}
+                          activeOpacity={0.78}
+                          onPress={() => {
+                            setRegCategory(c.name);
+                            setRegSubRole('');
+                            setIsAllCategoriesModalOpen(false);
+                          }}
+                          style={[
+                            styles.allCategoryGridCard,
+                            isSelected && styles.allCategoryGridCardActive
+                          ]}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={[
+                                styles.allCategoryGridTitle,
+                                isSelected && styles.allCategoryGridTitleActive
+                              ]}
+                              numberOfLines={2}
+                            >
+                              {c.name}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.allCategoryGridHindi,
+                                isSelected && { color: '#001F3F', opacity: 0.85 }
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {c.hindiName}
+                            </Text>
+                          </View>
+                          {isSelected && (
+                            <View style={styles.allCategoryGridCheck}>
+                              <Text style={{ color: '#FFD700', fontSize: 10, fontWeight: '900' }}>
+                                ✓
+                              </Text>
+                            </View>
+                          )}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              </TouchableOpacity>
+            </TouchableOpacity>
+          </Modal>
 
           {/* STATE PICKER MODAL */}
           <Modal
@@ -3648,153 +3674,6 @@ function NativeApp() {
                 )}
               </View>
             )}
-
-            {/* Incoming Job Alerts ("Quick Karya se kaam aaya!") */}
-            {(currentUser?.role === 'worker' ||
-              workers.some((w) => regPhone && w.phone.includes(regPhone)) ||
-              workerNotifications.length > 0) && (
-              <View
-                style={{
-                  backgroundColor: '#FFFBEB',
-                  borderRadius: 12,
-                  borderWidth: 1.5,
-                  borderColor: '#F59E0B',
-                  padding: 12,
-                  marginBottom: 12
-                }}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                  <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#001F3F' }}>
-                    🔔 Incoming Work Alerts ({workerNotifications.filter((n) => !n.read).length} unread)
-                  </Text>
-                  <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#b45309' }}>
-                    Quick Karya se kaam aaya
-                  </Text>
-                </View>
-
-                {workerNotifications.length === 0 ? (
-                  <Text style={{ fontSize: 11, color: '#6b7280' }}>
-                    No customer call alerts yet. When a customer taps Call or shares GPS with you, an alert arrives here.
-                  </Text>
-                ) : (
-                  workerNotifications.slice(0, 10).map((notif) => (
-                    <View
-                      key={notif.id}
-                      style={{
-                        backgroundColor: notif.read ? '#ffffff' : '#FEF3C7',
-                        borderRadius: 10,
-                        borderWidth: 1,
-                        borderColor: notif.read ? '#e5e7eb' : '#F59E0B',
-                        padding: 10,
-                        marginTop: 6
-                      }}
-                    >
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 6 }}>
-                        <Text style={{ fontSize: 12, fontWeight: '800', color: '#001F3F', flex: 1 }}>
-                          {notif.title}
-                        </Text>
-                        <Text style={{ fontSize: 10, color: '#6b7280' }}>
-                          {new Date(notif.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </Text>
-                      </View>
-                      <Text style={{ fontSize: 11, color: '#374151', marginTop: 3 }}>
-                        {notif.message}
-                      </Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
-                        {notif.customerPhone ? (
-                          <TouchableOpacity
-                            onPress={() => Linking.openURL(`tel:${notif.customerPhone!.replace(/[^0-9+]/g, '')}`).catch(() => {})}
-                            style={{ backgroundColor: '#FFA500', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 }}
-                          >
-                            <Text style={{ fontSize: 11, fontWeight: '800', color: '#001F3F' }}>
-                              📞 Call Customer
-                            </Text>
-                          </TouchableOpacity>
-                        ) : (
-                          <Text style={{ fontSize: 10, color: '#6b7280' }}>
-                            From: {notif.customerName}
-                          </Text>
-                        )}
-                        {!notif.read && (
-                          <TouchableOpacity
-                            onPress={() => {
-                              setWorkerNotifications((prev) =>
-                                prev.map((x) => (x.id === notif.id ? { ...x, read: true } : x))
-                              );
-                              markWorkerNotificationReadInCloud(notif.id).catch(() => {});
-                            }}
-                          >
-                            <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#001F3F', textDecorationLine: 'underline' }}>
-                              Mark Read
-                            </Text>
-                          </TouchableOpacity>
-                        )}
-                      </View>
-                    </View>
-                  ))
-                )}
-              </View>
-            )}
-
-            {/* Collapsible Call History Button (Collapsed by Default) */}
-            <View style={styles.collapsibleCallCard}>
-              <TouchableOpacity
-                activeOpacity={0.8}
-                onPress={() => setIsProfileCallHistoryExpanded((prev) => !prev)}
-                style={styles.collapsibleCallToggleBtn}
-              >
-                <Text style={styles.collapsibleCallToggleText}>
-                  📞 Call History ({nativeCallHistory.length}) -{' '}
-                  {isProfileCallHistoryExpanded ? 'Hide ▲' : 'View ▼'}
-                </Text>
-              </TouchableOpacity>
-
-              {isProfileCallHistoryExpanded && (
-                <View style={styles.collapsibleCallBody}>
-                  {nativeCallHistory.length === 0 ? (
-                    <Text style={{ fontSize: 11, color: '#6b7280' }}>
-                      No calls made yet. Artisan and emergency calls will appear here.
-                    </Text>
-                  ) : (
-                    <>
-                      {nativeCallHistory.slice(0, 5).map((log) => (
-                        <View
-                          key={log.id}
-                          style={{
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            paddingVertical: 5,
-                            borderTopWidth: 1,
-                            borderTopColor: '#e5e7eb'
-                          }}
-                        >
-                          <View style={{ flex: 1, marginRight: 8 }}>
-                            <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#111827' }} numberOfLines={1}>
-                              {log.workerName}
-                            </Text>
-                            <Text style={{ fontSize: 10, color: '#b45309' }} numberOfLines={1}>
-                              {log.workerCategory} • {log.workerPhone}
-                            </Text>
-                          </View>
-                          <Text style={{ fontSize: 10, color: '#9ca3af' }}>
-                            {new Date(log.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })}
-                          </Text>
-                        </View>
-                      ))}
-                      <TouchableOpacity
-                        onPress={() => setActiveTab('settings')}
-                        style={{ paddingTop: 6, alignItems: 'flex-end' }}
-                      >
-                        <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#001F3F' }}>
-                          Manage All Logs in Settings →
-                        </Text>
-                      </TouchableOpacity>
-                    </>
-                  )}
-                </View>
-              )}
-            </View>
 
             <TouchableOpacity
               style={styles.profileLogoutBtn}
@@ -6687,6 +6566,52 @@ const styles = StyleSheet.create({
   modalListItemTextActive: {
     color: '#FFD700',
     fontWeight: 'bold'
+  },
+  allCategoriesGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingBottom: 12
+  },
+  allCategoryGridCard: {
+    width: '48.5%',
+    backgroundColor: '#001F3F',
+    borderWidth: 1.5,
+    borderColor: '#1e4d8c',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6
+  },
+  allCategoryGridCardActive: {
+    backgroundColor: '#FFA500',
+    borderColor: '#FFD700'
+  },
+  allCategoryGridTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#ffffff'
+  },
+  allCategoryGridTitleActive: {
+    color: '#001F3F'
+  },
+  allCategoryGridHindi: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#fcd34d',
+    marginTop: 2
+  },
+  allCategoryGridCheck: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#001F3F',
+    alignItems: 'center',
+    justifyContent: 'center'
   },
 
   /* SUCCESS CARD */
@@ -9757,14 +9682,6 @@ const styles = StyleSheet.create({
   },
 
   /* COLLAPSIBLE CALL HISTORY BUTTON STYLES */
-  collapsibleCallCard: {
-    backgroundColor: '#f8fafc',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-    padding: 10,
-    marginBottom: 12
-  },
   collapsibleCallToggleBtn: {
     backgroundColor: '#001F3F',
     borderWidth: 1.5,
@@ -9780,10 +9697,6 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '800',
     letterSpacing: 0.2
-  },
-  collapsibleCallBody: {
-    marginTop: 10,
-    paddingTop: 4
   },
 
   /* WORK PHOTOS / PORTFOLIO STYLES */

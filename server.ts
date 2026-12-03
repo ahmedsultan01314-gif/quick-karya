@@ -23,8 +23,7 @@ import {
   saveReviewToCloud,
   fetchReviewsForWorker,
   saveServiceRequestToCloud,
-  fetchUserRequests,
-  saveWorkerNotificationToCloud
+  fetchUserRequests
 } from './src/firebase';
 import { scopeWorkersByArea } from './src/utils/geo';
 
@@ -760,14 +759,11 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
   const {
     workerId,
     workerPhone,
-    workerName,
-    customerId,
     customerName,
     customerPhone,
     category,
     location,
-    actionType,
-    skipFirestoreWrite
+    actionType
   } = req.body;
   const cleanWorkerPhone = normalizePhone10(workerPhone || '');
   const callerName = customerName?.trim() || 'Customer';
@@ -780,26 +776,70 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
     ? `Quick Karya se kaam aaya! ${callerName} ne ${trade} kaam ke liye live location pin & request bheji hai.${location ? ` (${location})` : ''}`
     : `Quick Karya se kaam aaya! ${callerName} (${trade}) aapko kaam ke liye call kar rahe hain.${location ? ` (${location})` : ''}`;
 
-  // Persist notification to Firestore if client did not already write it directly
-  if (!skipFirestoreWrite && isGenuinePhone10(cleanWorkerPhone)) {
-    const notifDoc: WorkerNotification = {
-      id: `wn_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      workerId: workerId || `w_${cleanWorkerPhone}`,
-      workerPhone: workerPhone || `+91${cleanWorkerPhone}`,
-      workerPhoneNormalized: cleanWorkerPhone,
-      workerName: workerName?.trim() || 'Artisan',
-      workerCategory: trade,
-      customerId: customerId || undefined,
-      customerName: callerName,
-      customerPhone: callerPhone !== 'Mobile Caller' ? callerPhone : undefined,
-      actionType: isGpsShare ? 'gps_share' : 'call',
-      title: notificationTitle,
-      message: notificationBody,
-      location: location ? String(location).trim() : undefined,
-      read: false,
-      createdAt: new Date().toISOString()
-    };
-    saveWorkerNotificationToCloud(notifDoc).catch((e) => console.warn('Server Firestore notif save error:', e));
+  // Outgoing SMS alert dispatch when SMS gateway env vars are configured (no Firestore alert history saved)
+  let smsDispatched = false;
+  if (isGenuinePhone10(cleanWorkerPhone)) {
+    const twilioSid = process.env.TWILIO_ACCOUNT_SID;
+    const twilioAuth = process.env.TWILIO_AUTH_TOKEN;
+    const twilioNumber = process.env.TWILIO_PHONE_NUMBER;
+    const fast2smsKey = process.env.FAST2SMS_API_KEY;
+    const textlocalKey = process.env.TEXTLOCAL_API_KEY;
+
+    if (twilioSid && twilioAuth && twilioNumber) {
+      try {
+        const authHeader = Buffer.from(`${twilioSid}:${twilioAuth}`).toString('base64');
+        const params = new URLSearchParams();
+        params.append('To', `+91${cleanWorkerPhone}`);
+        params.append('From', twilioNumber);
+        params.append('Body', notificationBody);
+        const twilioRes = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${twilioSid}/Messages.json`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Basic ${authHeader}`,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: params.toString()
+        });
+        if (twilioRes.ok) smsDispatched = true;
+      } catch (err) {
+        console.warn('Worker call alert Twilio SMS error:', err);
+      }
+    } else if (fast2smsKey) {
+      try {
+        const f2Res = await fetch('https://www.fast2sms.com/dev/bulkV2', {
+          method: 'POST',
+          headers: {
+            'authorization': fast2smsKey,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            route: 'q',
+            message: notificationBody,
+            flash: 0,
+            numbers: cleanWorkerPhone
+          })
+        });
+        if (f2Res.ok) smsDispatched = true;
+      } catch (err) {
+        console.warn('Worker call alert Fast2SMS error:', err);
+      }
+    } else if (textlocalKey) {
+      try {
+        const tparams = new URLSearchParams();
+        tparams.append('apikey', textlocalKey);
+        tparams.append('numbers', `91${cleanWorkerPhone}`);
+        tparams.append('message', notificationBody);
+        tparams.append('sender', process.env.TEXTLOCAL_SENDER || 'TXTLCL');
+        const tlRes = await fetch('https://api.textlocal.in/send/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: tparams.toString()
+        });
+        if (tlRes.ok) smsDispatched = true;
+      } catch (err) {
+        console.warn('Worker call alert Textlocal error:', err);
+      }
+    }
   }
 
   // Lookup target worker's registered FCM / Expo device token (memory + cloud fallback)
@@ -889,7 +929,8 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
 
   return res.json({
     success: true,
-    dispatched,
+    dispatched: dispatched || smsDispatched,
+    smsDispatched,
     message: `Targeted notification routed to worker +91${cleanWorkerPhone}`,
     notificationTitle,
     notificationMessage: notificationBody

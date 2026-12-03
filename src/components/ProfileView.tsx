@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { AppUser, WorkerProfile, WorkerReview, WorkerNotification } from '../types';
+import { AppUser, WorkerProfile, WorkerReview } from '../types';
 import { getApiUrl } from '../config';
 import {
   User,
@@ -14,10 +14,6 @@ import {
   Shield,
   Settings,
   Crop,
-  PhoneCall,
-  Bell,
-  ChevronDown,
-  ChevronUp,
   Image as ImageIcon,
   Plus,
   Trash2,
@@ -25,7 +21,6 @@ import {
   Loader2
 } from 'lucide-react';
 import { PhotoCropModal } from './PhotoCropModal';
-import { getCallHistory } from '../utils/callHistory';
 import { compressPortfolioImageFile } from '../utils/imageResize';
 import { sanitizeWorkPhotos, saveWorkerToCloud } from '../firebase';
 
@@ -36,8 +31,6 @@ interface ProfileViewProps {
   workers: WorkerProfile[];
   onGoToRegister: () => void;
   onOpenSettings?: () => void;
-  workerNotifications?: WorkerNotification[];
-  onMarkNotificationRead?: (id: string) => void;
   onWorkerUpdated?: (worker: WorkerProfile) => void;
 }
 
@@ -48,8 +41,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   workers,
   onGoToRegister,
   onOpenSettings,
-  workerNotifications = [],
-  onMarkNotificationRead,
   onWorkerUpdated
 }) => {
   const [workerProfile, setWorkerProfile] = useState<WorkerProfile | null>(null);
@@ -70,9 +61,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   // Photo Crop Tool modal state
   const [isCropModalOpen, setIsCropModalOpen] = useState(false);
   const [imageToCrop, setImageToCrop] = useState<string | null>(null);
-
-  // Collapsible Call History (Collapsed by default)
-  const [isCallHistoryExpanded, setIsCallHistoryExpanded] = useState(false);
 
   // Artisan Work Photos / Portfolio upload + Lightbox
   const portfolioInputRef = useRef<HTMLInputElement>(null);
@@ -324,7 +312,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   )}`;
   const activeWorkerId = workerProfile?.workerId || user.workerId || `QK-${user.id.slice(-5).toUpperCase()}`;
   const displayAccountId = hasActiveWorkerProfile ? activeWorkerId : customerAccountId;
-  const callHistoryLogs = getCallHistory();
   const portfolioPhotos = sanitizeWorkPhotos(workerProfile?.workPhotos);
 
   return (
@@ -766,132 +753,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </div>
       )}
-
-      {/* Incoming Job Alerts ("Quick Karya se kaam aaya!") */}
-      {(isWorker || workerNotifications.length > 0) && (
-        <div className="bg-white rounded-2xl border border-amber-300 p-4 space-y-2.5 shadow-xs">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Bell className="w-4 h-4 text-[#FFA500]" />
-              <h3 className="text-xs font-bold text-[#001F3F]">
-                Incoming Job Alerts ({workerNotifications.filter((n) => !n.read).length} unread)
-              </h3>
-            </div>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#001F3F] text-amber-300">
-              Quick Karya se kaam aaya
-            </span>
-          </div>
-
-          {workerNotifications.length === 0 ? (
-            <p className="text-[11px] text-gray-500 py-1">
-              No incoming customer work alerts yet. When a customer taps Call or shares GPS with you, an alert will arrive here instantly.
-            </p>
-          ) : (
-            <div className="space-y-2 max-h-64 overflow-y-auto">
-              {workerNotifications.map((notif) => (
-                <div
-                  key={notif.id}
-                  className={`p-3 rounded-xl border text-xs space-y-1.5 ${
-                    notif.read
-                      ? 'bg-gray-50 border-gray-200'
-                      : 'bg-amber-50/80 border-amber-300'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="font-extrabold text-[#001F3F]">{notif.title}</p>
-                    <span className="text-[10px] text-gray-400 shrink-0">
-                      {new Date(notif.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-gray-700 leading-snug">{notif.message}</p>
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    {notif.customerPhone ? (
-                      <a
-                        href={`tel:${notif.customerPhone.replace(/[^0-9+]/g, '')}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FFA500] text-[#001F3F] font-bold text-[11px]"
-                      >
-                        <Phone className="w-3 h-3" />
-                        <span>Call Customer</span>
-                      </a>
-                    ) : (
-                      <span className="text-[10px] text-gray-500">From: {notif.customerName}</span>
-                    )}
-                    {!notif.read && onMarkNotificationRead && (
-                      <button
-                        type="button"
-                        onClick={() => onMarkNotificationRead(notif.id)}
-                        className="text-[11px] font-bold text-[#001F3F] underline cursor-pointer"
-                      >
-                        Mark Read
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Collapsible Call History Accordion (Collapsed by Default) */}
-      <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-xs">
-        <button
-          type="button"
-          id="profile-call-history-toggle"
-          onClick={() => setIsCallHistoryExpanded((prev) => !prev)}
-          className="w-full p-3.5 flex items-center justify-between bg-[#001F3F] hover:bg-[#002b54] text-white transition-colors cursor-pointer"
-        >
-          <span className="flex items-center gap-2 text-xs font-bold">
-            <PhoneCall className="w-4 h-4 text-[#FFA500]" />
-            <span>
-              Call History ({callHistoryLogs.length}) - {isCallHistoryExpanded ? 'Hide' : 'View'}
-            </span>
-          </span>
-          {isCallHistoryExpanded ? (
-            <ChevronUp className="w-4 h-4 text-[#FFD700]" />
-          ) : (
-            <ChevronDown className="w-4 h-4 text-[#FFD700]" />
-          )}
-        </button>
-
-        {isCallHistoryExpanded && (
-          <div className="p-3.5 space-y-2.5 border-t border-gray-200">
-            {callHistoryLogs.length > 0 ? (
-              <div className="space-y-1.5">
-                {callHistoryLogs.slice(0, 5).map((log) => (
-                  <div
-                    key={log.id}
-                    className="flex items-center justify-between p-2 rounded-xl bg-gray-50 border border-gray-100 text-[11px]"
-                  >
-                    <div className="min-w-0 flex-1 pr-2">
-                      <p className="font-bold text-gray-900 truncate">{log.workerName}</p>
-                      <p className="text-[10px] text-amber-700 truncate">
-                        {log.workerCategory} • {log.workerPhone}
-                      </p>
-                    </div>
-                    <span className="text-[10px] text-gray-400 shrink-0">
-                      {new Date(log.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-[11px] text-gray-500">
-                No calls made yet. Artisan and emergency highway contacts will be logged here.
-              </p>
-            )}
-            {onOpenSettings && (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="text-[11px] font-bold text-[#001F3F] hover:underline cursor-pointer"
-              >
-                Manage Full Call History in Settings →
-              </button>
-            )}
-          </div>
-        )}
-      </div>
 
       {/* Account Settings & Sign Out */}
       <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-2">

@@ -1,10 +1,5 @@
 // Web notification implementation without importing native expo-notifications
 import { getApiUrl } from '../config';
-import {
-  saveWorkerNotificationToCloud,
-  normalizePhone10,
-  isGenuinePhone10
-} from '../firebase';
 import type { WorkerNotification } from '../types';
 
 export type NotificationBannerData = {
@@ -116,34 +111,6 @@ export async function triggerCallWorkerNotification(
 
   dispatchInAppBanner(bannerTitle, bannerBody, 'call');
 
-  const phone10 = normalizePhone10(workerPhone);
-  let wroteToFirestore = false;
-  if (isGenuinePhone10(phone10)) {
-    const notifDoc: WorkerNotification = {
-      id: `wn_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      workerId: extra?.workerId || `w_${phone10}`,
-      workerPhone,
-      workerPhoneNormalized: phone10,
-      workerName,
-      workerCategory: trade,
-      customerId: extra?.customerId,
-      customerName: callerName,
-      customerPhone: callerPhone || undefined,
-      actionType,
-      title: workerAlertTitle,
-      message: workerAlertBody,
-      location: extra?.location,
-      read: false,
-      createdAt: new Date().toISOString()
-    };
-    try {
-      await saveWorkerNotificationToCloud(notifDoc);
-      wroteToFirestore = true;
-    } catch (e) {
-      console.warn('Firestore worker notification save error:', e);
-    }
-  }
-
   try {
     await fetch(getApiUrl('/api/notifications/notify-worker'), {
       method: 'POST',
@@ -158,7 +125,7 @@ export async function triggerCallWorkerNotification(
         customerPhone: callerPhone,
         location: extra?.location,
         actionType,
-        skipFirestoreWrite: wroteToFirestore
+        skipFirestoreWrite: true
       })
     });
   } catch (err) {

@@ -68,6 +68,7 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
   );
   const [portfolioUploading, setPortfolioUploading] = useState(false);
   const [lightboxPhotoUri, setLightboxPhotoUri] = useState<string | null>(null);
+  const [isAllCategoriesOpen, setIsAllCategoriesOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
   // Sync form when switching to Edit Artisan mode or from authenticated user session
@@ -656,11 +657,16 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
             <label className="text-xs font-bold text-gray-700 flex items-center gap-1">
               Service Category <span className="text-red-500">*</span>
             </label>
-            <div className="flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-800">
+            <button
+              type="button"
+              onClick={() => setIsAllCategoriesOpen(true)}
+              className="flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-300 text-[10px] font-bold text-amber-900 cursor-pointer transition-colors"
+              title="Open full view of all service categories"
+            >
               <span className="tracking-widest">•••</span>
               <span className="animate-pulse font-extrabold text-amber-900">→</span>
-              <span>Scroll for more</span>
-            </div>
+              <span>View All ({CATEGORIES.length})</span>
+            </button>
           </div>
 
           <div className="relative flex items-center gap-1.5">
@@ -696,15 +702,11 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
               })}
             </div>
 
-            {/* Subtle Right-Arrow Scroll Indicator Button */}
+            {/* Expand All Categories Modal Button */}
             <button
               type="button"
-              title="Scroll for more categories"
-              onClick={() => {
-                if (categoryScrollRef.current) {
-                  categoryScrollRef.current.scrollBy({ left: 220, behavior: 'smooth' });
-                }
-              }}
+              title="View all service categories"
+              onClick={() => setIsAllCategoriesOpen(true)}
               className="shrink-0 px-2 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-xl flex items-center gap-1 text-xs font-bold shadow-xs transition-colors cursor-pointer"
             >
               <span className="text-[10px] tracking-tighter text-amber-700 font-extrabold">••</span>
@@ -821,7 +823,7 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
               ) : (
                 <>
                   <Navigation className="w-3 h-3 text-[#FFA500]" />
-                  <span>Use GPS Location</span>
+                  <span>Use Current Location</span>
                 </>
               )}
             </button>
@@ -1123,6 +1125,82 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="max-w-full max-h-[85vh] rounded-2xl object-contain border border-[#FFA500]/50"
           />
+        </div>
+      )}
+
+      {/* All Service Categories Modal Sheet */}
+      {isAllCategoriesOpen && (
+        <div
+          onClick={() => setIsAllCategoriesOpen(false)}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-lg bg-[#0B192C] border border-[#1e4d8c] rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[82vh] flex flex-col overflow-hidden"
+          >
+            <div className="px-4 py-3.5 border-b border-[#1e4d8c] flex items-center justify-between bg-[#001F3F]">
+              <div>
+                <h3 className="text-sm font-black text-white">
+                  All Service Categories ({CATEGORIES.length})
+                </h3>
+                <p className="text-[11px] text-amber-300 font-medium">
+                  Tap any trade to select your primary service
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAllCategoriesOpen(false)}
+                className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[#FFA500] cursor-pointer"
+                aria-label="Close all categories"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto grid grid-cols-2 gap-2.5">
+              {CATEGORIES.map((c) => {
+                const isSelected = category === c.name;
+                return (
+                  <button
+                    key={`all-cat-${c.id}`}
+                    type="button"
+                    onClick={() => {
+                      setCategory(c.name);
+                      setSubRole('');
+                      setIsAllCategoriesOpen(false);
+                    }}
+                    className={`text-left p-3 rounded-xl border transition-all cursor-pointer flex items-start justify-between gap-2 ${
+                      isSelected
+                        ? 'bg-[#FFA500] border-[#FFD700] text-[#001F3F] shadow-md ring-2 ring-[#FFD700]/60'
+                        : 'bg-[#001F3F] hover:bg-[#0a2e5c] border-[#1e4d8c] text-white'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className={`text-xs font-extrabold leading-snug ${
+                          isSelected ? 'text-[#001F3F]' : 'text-white'
+                        }`}
+                      >
+                        {c.name}
+                      </p>
+                      <p
+                        className={`text-[10px] font-medium mt-0.5 truncate ${
+                          isSelected ? 'text-[#001F3F]/80' : 'text-amber-300/90'
+                        }`}
+                      >
+                        {c.hindiName}
+                      </p>
+                    </div>
+                    {isSelected && (
+                      <span className="w-5 h-5 rounded-full bg-[#001F3F] text-[#FFD700] flex items-center justify-center shrink-0">
+                        <Check className="w-3 h-3 stroke-[3]" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
 
