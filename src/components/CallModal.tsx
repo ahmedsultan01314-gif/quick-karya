@@ -248,8 +248,10 @@ export const CallModal: React.FC<CallModalProps> = ({
       'call',
       {
         workerId: worker.id,
+        userId: (worker as any).userId,
         customerId: currentUser?.id,
-        location: pickupLocation.trim() || userLocation?.city
+        location: pickupLocation.trim() || userLocation?.city,
+        pushToken: worker.pushToken || worker.fcmToken
       }
     ).catch(() => {});
 
@@ -317,8 +319,10 @@ export const CallModal: React.FC<CallModalProps> = ({
       'gps_share',
       {
         workerId: worker.id,
+        userId: (worker as any).userId,
         customerId: currentUser?.id,
-        location: pickupLocation.trim() || userLocation?.city
+        location: pickupLocation.trim() || userLocation?.city,
+        pushToken: worker.pushToken || worker.fcmToken
       }
     ).catch(() => {});
 

@@ -266,7 +266,7 @@ export const WorkerList: React.FC<WorkerListProps> = ({
               }`}
             >
               <Car className="w-3.5 h-3.5 text-[#FFA500]" />
-              <span>Personal &amp; Family Car</span>
+              <span>Personal &amp; Family</span>
               <span
                 className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
                   driverSubFilter === 'personal'
@@ -278,7 +278,7 @@ export const WorkerList: React.FC<WorkerListProps> = ({
               </span>
             </button>
 
-            {/* Category B: Commercial Freight & Trucks */}
+            {/* Category B: Commercial Freight */}
             <button
               id="driver-subfilter-commercial"
               type="button"
@@ -290,7 +290,7 @@ export const WorkerList: React.FC<WorkerListProps> = ({
               }`}
             >
               <Truck className="w-3.5 h-3.5 text-[#FFA500]" />
-              <span>Commercial Freight &amp; Trucks</span>
+              <span>Commercial Freight</span>
               <span
                 className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
                   driverSubFilter === 'commercial'
@@ -302,7 +302,7 @@ export const WorkerList: React.FC<WorkerListProps> = ({
               </span>
             </button>
 
-            {/* Category C: Heavy Machinery & Earthmovers */}
+            {/* Category C: JCB & Heavy Machinery */}
             <button
               id="driver-subfilter-heavy"
               type="button"
@@ -314,7 +314,7 @@ export const WorkerList: React.FC<WorkerListProps> = ({
               }`}
             >
               <HardHat className="w-3.5 h-3.5 text-amber-600" />
-              <span>Heavy Machinery &amp; Earthmovers</span>
+              <span>JCB &amp; Heavy Machinery</span>
               <span
                 className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
                   driverSubFilter === 'heavy'

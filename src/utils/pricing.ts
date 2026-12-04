@@ -174,10 +174,27 @@ export function getDriverSubCategory(
   subRole?: string
 ): 'personal' | 'commercial' | 'heavy' {
   const cleanSub = (subRole || '').trim().toLowerCase();
+  if (
+    cleanSub.includes('jcb') ||
+    cleanSub.includes('heavy') ||
+    cleanSub.includes('machinery') ||
+    cleanSub.includes('bulldozer') ||
+    cleanSub.includes('earthmover') ||
+    cleanSub.includes('excavator') ||
+    cleanSub.includes('loader') ||
+    cleanSub.includes('crane')
+  ) {
+    return 'heavy';
+  }
   if (cleanSub.includes('truck') || cleanSub.includes('commercial') || cleanSub.includes('freight')) {
     return 'commercial';
   }
-  if (cleanSub.includes('private') || cleanSub.includes('personal') || cleanSub.includes('car')) {
+  if (
+    cleanSub.includes('private') ||
+    cleanSub.includes('personal') ||
+    cleanSub.includes('family') ||
+    cleanSub.includes('car')
+  ) {
     return 'personal';
   }
   if (!vehicleType) return 'personal';
@@ -196,6 +213,30 @@ export function getDriverSubCategory(
     return 'commercial';
   }
   return 'personal';
+}
+
+export function getVehicleTypeForDriverSubRole(subRole?: string): DriverVehicleType {
+  const sub = getDriverSubCategory(undefined, subRole);
+  if (sub === 'heavy') {
+    return 'JCB Machine Operator';
+  }
+  if (sub === 'commercial') {
+    return '6-Wheeler Medium Commercial Truck';
+  }
+  return 'Private Car Driver (Family, Outstation, Local Trips)';
+}
+
+export function normalizeDriverSubRole(
+  category: ServiceCategory,
+  subRole?: string,
+  vehicleType?: DriverVehicleType
+): string {
+  if (category !== 'Driver') return subRole || '';
+  if (!subRole && !vehicleType) return '';
+  const sub = getDriverSubCategory(vehicleType, subRole);
+  if (sub === 'heavy') return 'JCB & Heavy Machinery';
+  if (sub === 'commercial') return 'Commercial Freight (Truck Driver)';
+  return 'Personal & Family (Private Driver)';
 }
 
 // Returns default pricing type and recommended rate based on category

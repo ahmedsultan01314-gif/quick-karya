@@ -1987,6 +1987,24 @@ export async function fetchUserFromCloud(userId: string): Promise<AppUser | null
   return null;
 }
 
+export async function fetchUsersFromCloud(): Promise<AppUser[]> {
+  if (!db) return [];
+  try {
+    const snap = await getDocs(collection(db, USERS_COLLECTION));
+    const users: AppUser[] = [];
+    snap.forEach((docSnap) => {
+      const data = docSnap.data() as AppUser;
+      if (data && data.id) {
+        users.push({ ...data, id: docSnap.id });
+      }
+    });
+    return users;
+  } catch (err) {
+    console.warn('Could not fetch users from Cloud Firestore:', err);
+    return [];
+  }
+}
+
 export async function fetchGoogleAccountsFromCloud(): Promise<
   Array<{ uid: string; name: string; email: string; photoUrl?: string }>
 > {

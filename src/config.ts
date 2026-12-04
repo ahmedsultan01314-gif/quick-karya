@@ -66,3 +66,32 @@ export function getApiUrl(path: string): string {
   // On native Android/iOS, absolute URL with protocol is strictly required
   return `${BACKEND_BASE_URL}${cleanPath}`;
 }
+
+/**
+ * Ordered candidate API URLs for resilient mobile push/registration requests
+ * across the active backend origin, shared Cloud Run URL, and deployed dev URL.
+ */
+export function getApiCandidateUrls(path: string): string[] {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const isWebBrowser =
+    typeof window !== 'undefined' &&
+    typeof document !== 'undefined' &&
+    typeof window.location?.origin === 'string';
+
+  if (isWebBrowser) {
+    return [cleanPath];
+  }
+
+  const urls: string[] = [];
+  const pushUnique = (base?: string) => {
+    const cleanBase = (base || '').trim().replace(/\/+$/, '');
+    if (!cleanBase) return;
+    const full = `${cleanBase}${cleanPath}`;
+    if (!urls.includes(full)) urls.push(full);
+  };
+
+  pushUnique(BACKEND_BASE_URL);
+  pushUnique(SHARED_BACKEND_URL);
+  pushUnique(DEPLOYED_BACKEND_URL);
+  return urls;
+}

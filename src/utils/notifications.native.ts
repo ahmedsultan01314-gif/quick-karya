@@ -1,7 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
-import { getApiUrl } from '../config';
+import { getApiCandidateUrls } from '../config';
 import type { WorkerNotification } from '../types';
 
 export type NotificationBannerData = {
@@ -45,10 +45,10 @@ export async function setupNotifications() {
       handleNotification: async () => ({
         shouldShowAlert: true,
         shouldPlaySound: true,
-        shouldSetBadge: false,
+        shouldSetBadge: true,
         shouldShowBanner: true,
         shouldShowList: true,
-        priority: Notifications.AndroidNotificationPriority.HIGH
+        priority: Notifications.AndroidNotificationPriority.MAX
       })
     });
 
@@ -59,9 +59,13 @@ export async function setupNotifications() {
 
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('quick-karya-alerts', {
-        name: 'Quick Karya Service Alerts',
-        importance: Notifications.AndroidImportance.HIGH,
-        vibrationPattern: [0, 250, 250, 250],
+        name: 'Quick Karya Work Alerts',
+        description: 'Incoming customer calls and work inquiry alerts',
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 300, 200, 300],
+        enableVibrate: true,
+        showBadge: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         lightColor: '#FFA500',
         sound: 'default'
       });
@@ -88,10 +92,25 @@ export async function registerForWorkerPushTokenAsync(): Promise<string | null> 
       (Constants as any)?.easConfig?.projectId ||
       '2914b087-2f1d-41fa-926f-ffd005769c8c';
 
-    const tokenRes = await Notifications.getExpoPushTokenAsync({ projectId });
-    return tokenRes?.data || null;
+    try {
+      const tokenRes = await Notifications.getExpoPushTokenAsync({ projectId });
+      if (tokenRes?.data) return tokenRes.data;
+    } catch (expoTokenErr) {
+      console.warn('Expo push token lookup failed, trying device token:', expoTokenErr);
+    }
+
+    try {
+      const deviceRes = await Notifications.getDevicePushTokenAsync();
+      if (typeof deviceRes?.data === 'string' && deviceRes.data.trim()) {
+        return deviceRes.data.trim();
+      }
+    } catch {
+      // Ignore if native FCM token is unavailable
+    }
+
+    return null;
   } catch (err) {
-    console.warn('Expo push token registration skipped cleanly:', err);
+    console.warn('Push token registration skipped cleanly:', err);
     return null;
   }
 }
@@ -104,9 +123,10 @@ export async function triggerIncomingWorkerLocalNotification(notif: WorkerNotifi
         title: notif.title,
         body: notif.message,
         sound: 'default',
-        priority: Notifications.AndroidNotificationPriority.HIGH,
+        priority: Notifications.AndroidNotificationPriority.MAX,
         color: '#FFA500',
         data: {
+          url: 'quickkarya://home',
           notificationId: notif.id,
           workerId: notif.workerId,
           customerName: notif.customerName,
@@ -122,8 +142,8 @@ export async function triggerIncomingWorkerLocalNotification(notif: WorkerNotifi
 }
 
 export async function triggerRegistrationNotification(workerName: string, category: string) {
-  const title = '🎉 Profile Registered Successfully!';
-  const body = `Welcome ${workerName}! Your profile is now live in the Quick Karya ${category} proximity directory.`;
+  const title = 'Profile Registered Successfully!';
+  const body = `Welcome ${workerName}! Your profile is now live in the Quick Karya ${category} directory.`;
 
   dispatchInAppBanner(title, body, 'success');
 
@@ -134,13 +154,21 @@ export async function triggerRegistrationNotification(workerName: string, catego
         body,
         sound: 'default',
         priority: Notifications.AndroidNotificationPriority.HIGH,
-        color: '#001F3F'
+        color: '#001F3F',
+        data: { url: 'quickkarya://profile' }
       },
       trigger: null
     });
   } catch (e) {
     console.warn('Error scheduling native registration notification:', e);
   }
+}
+
+function cleanLocationLabel(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const liveMatch = trimmed.match(/^Live GPS Area\s*\((.+)\)$/i);
+  return liveMatch ? liveMatch[1].trim() : trimmed;
 }
 
 export async function triggerCallWorkerNotification(
@@ -150,44 +178,102 @@ export async function triggerCallWorkerNotification(
   customerName?: string,
   customerPhone?: string,
   actionType: 'call' | 'gps_share' = 'call',
-  extra?: { workerId?: string; customerId?: string; location?: string }
+  extra?: {
+    workerId?: string;
+    userId?: string;
+    customerId?: string;
+    location?: string;
+    pushToken?: string;
+  }
 ) {
-  const callerName = (customerName || 'Customer').trim() || 'Customer';
+  const callerName = (customerName || 'A customer').trim() || 'A customer';
   const callerPhone = (customerPhone || '').trim();
   const isGpsShare = actionType === 'gps_share';
   const trade = category || 'Service';
+  const cleanLoc = cleanLocationLabel(extra?.location);
+  const locClause = cleanLoc ? ` from ${cleanLoc}` : '';
 
-  const workerAlertTitle = '🔔 Quick Karya se kaam aaya!';
+  const workerAlertTitle = 'Quick Karya — New Work Inquiry';
   const workerAlertBody = isGpsShare
-    ? `Quick Karya se kaam aaya! ${callerName} ne ${trade} kaam ke liye live location pin & request bheji hai.${extra?.location ? ` (${extra.location})` : ''}`
-    : `Quick Karya se kaam aaya! ${callerName} (${trade}) aapko kaam ke liye call kar rahe hain.${extra?.location ? ` (${extra.location})` : ''}`;
+    ? `${callerName}${locClause} shared a GPS location pin for ${trade} work.`
+    : `${callerName}${locClause} is calling you for ${trade} work.`;
 
   const bannerTitle = isGpsShare
-    ? 'Quick Karya - GPS & Kaam Alert Bheja Gaya'
-    : 'Quick Karya - Call & Kaam Alert Bheja Gaya';
-  const bannerBody = `${workerName} ko "${workerAlertTitle}" notification bheja gaya (${callerName}).`;
+    ? 'GPS Location & Inquiry Alert Sent'
+    : 'Work Inquiry Alert Sent';
+  const bannerBody = `Notification sent to ${workerName} for ${trade} work.`;
 
-  // Trigger banner event for immediate customer-side feedback
   dispatchInAppBanner(bannerTitle, bannerBody, 'call');
 
-  try {
-    await fetch(getApiUrl('/api/notifications/notify-worker'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        workerId: extra?.workerId,
-        workerName,
-        workerPhone,
-        category: trade,
-        customerId: extra?.customerId,
-        customerName: callerName,
-        customerPhone: callerPhone,
-        location: extra?.location,
-        actionType,
-        skipFirestoreWrite: true
-      })
-    });
-  } catch (err) {
-    console.warn('Failed to dispatch targeted push notification to worker:', err);
+  const payload = {
+    workerId: extra?.workerId,
+    userId: extra?.userId,
+    workerName,
+    workerPhone,
+    pushToken: extra?.pushToken,
+    category: trade,
+    customerId: extra?.customerId,
+    customerName: callerName,
+    customerPhone: callerPhone,
+    location: cleanLoc || undefined,
+    actionType,
+    title: workerAlertTitle,
+    message: workerAlertBody,
+    skipFirestoreWrite: true
+  };
+
+  let backendDispatched = false;
+  const candidateUrls = getApiCandidateUrls('/api/notifications/notify-worker');
+  for (const url of candidateUrls) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        const json = await res.json().catch(() => null);
+        if (json?.dispatched) {
+          backendDispatched = true;
+        }
+        break;
+      }
+    } catch {
+      // Try next candidate backend URL
+    }
+  }
+
+  // Resilient direct Expo Push dispatch if backend was unreachable or lacked the token
+  if (
+    !backendDispatched &&
+    extra?.pushToken &&
+    (extra.pushToken.startsWith('ExponentPushToken') || extra.pushToken.startsWith('ExpoPushToken'))
+  ) {
+    try {
+      await fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          to: extra.pushToken,
+          sound: 'default',
+          title: workerAlertTitle,
+          body: workerAlertBody,
+          channelId: 'quick-karya-alerts',
+          priority: 'high',
+          data: {
+            type: 'WORK_INQUIRY',
+            url: 'quickkarya://home',
+            workerId: extra?.workerId,
+            customerName: callerName,
+            customerPhone: callerPhone,
+            category: trade,
+            location: cleanLoc || undefined,
+            actionType
+          }
+        })
+      });
+    } catch (err) {
+      console.warn('Direct Expo push fallback error:', err);
+    }
   }
 }

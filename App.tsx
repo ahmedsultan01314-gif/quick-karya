@@ -32,6 +32,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
 import { CATEGORIES, ORDERED_CATEGORIES, CATEGORY_SUB_ROLES } from './src/data/categories';
 import {
   INDIAN_STATES,
@@ -92,8 +93,13 @@ import {
   hydrateCallHistory
 } from './src/utils/callHistory';
 import { KNOWN_LOCATIONS, CityCoord, lookupCityCoords, formatDistance, scopeWorkersByArea } from './src/utils/geo';
-import { getDriverSubCategory, formatWorkerPricing } from './src/utils/pricing';
-import { getApiUrl } from './src/config';
+import {
+  getDriverSubCategory,
+  formatWorkerPricing,
+  getVehicleTypeForDriverSubRole,
+  normalizeDriverSubRole
+} from './src/utils/pricing';
+import { getApiUrl, getApiCandidateUrls } from './src/config';
 
 const STORAGE_KEY = '@quickkarya_workers_v3';
 const AUTH_STORAGE_KEY = '@quickkarya_user_session_v1';
@@ -778,7 +784,7 @@ function NativeApp() {
       if (matched) {
         setRegName(matched.name);
         setRegCategory(matched.category);
-        setRegSubRole(matched.subRole || '');
+        setRegSubRole(normalizeDriverSubRole(matched.category, matched.subRole, matched.vehicleType));
         setRegExperience(String(matched.experience || 1));
         setRegPhone(normalizePhone10(matched.phone));
         setRegCity(matched.city || regCity);
@@ -1119,8 +1125,53 @@ function NativeApp() {
       console.warn('Firestore subscription initialization error:', subErr);
     }
 
+    // Listen for incoming notifications arriving on device tray & tray tap actions
+    let receivedSub: Notifications.EventSubscription | undefined;
+    let responseSub: Notifications.EventSubscription | undefined;
+    try {
+      receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+        const content = notification?.request?.content;
+        if (!content) return;
+        const data = (content.data || {}) as Record<string, any>;
+        if (content.title || content.body) {
+          setActiveCallAlert({
+            workerName: String(data.customerName || 'Customer'),
+            category: String(data.category || 'Service'),
+            icon: '🔔',
+            title: String(content.title || 'Quick Karya — New Work Inquiry'),
+            message: String(content.body || 'You have a new work inquiry on Quick Karya.')
+          });
+          setTimeout(() => {
+            setActiveCallAlert(null);
+          }, 6000);
+        }
+      });
+
+      responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
+        const content = response?.notification?.request?.content;
+        if (!content) return;
+        const data = (content.data || {}) as Record<string, any>;
+        if (content.body) {
+          setActiveCallAlert({
+            workerName: String(data.customerName || 'Customer'),
+            category: String(data.category || 'Service'),
+            icon: '🔔',
+            title: String(content.title || 'Quick Karya — New Work Inquiry'),
+            message: String(content.body)
+          });
+          setTimeout(() => {
+            setActiveCallAlert(null);
+          }, 6000);
+        }
+      });
+    } catch {
+      // Ignore on unsupported web runtimes
+    }
+
     return () => {
       try {
+        receivedSub?.remove();
+        responseSub?.remove();
         if (typeof unsubscribe === 'function') {
           unsubscribe();
         }
@@ -1130,7 +1181,7 @@ function NativeApp() {
     };
   }, []);
 
-  // Register device Expo push token & sync to worker/backend for targeted "Quick Karya se kaam aaya!" alerts
+  // Register device push token & sync to worker/user/backend for targeted work inquiry notifications
   useEffect(() => {
     if (!currentUser) return;
     let active = true;
@@ -1143,22 +1194,36 @@ function NativeApp() {
         const matchedWorker = workers.find(
           (w) =>
             (currentUser.workerId && w.workerId === currentUser.workerId) ||
-            (cleanUserPhone && normalizePhone10(w.phone) === cleanUserPhone) ||
-            (w as any).userId === currentUser.id
+            (currentUser.id && (w.id === currentUser.id || (w as any).userId === currentUser.id)) ||
+            (cleanUserPhone && normalizePhone10(w.phone) === cleanUserPhone)
         );
 
-        fetch(getApiUrl('/api/notifications/register-token'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            phone: cleanUserPhone || undefined,
-            workerId: matchedWorker?.id || currentUser.workerId,
-            token
-          })
-        }).catch(() => {});
+        const regPayload = {
+          phone: cleanUserPhone || undefined,
+          workerId: matchedWorker?.id || currentUser.workerId,
+          userId: currentUser.id,
+          token
+        };
+        for (const url of getApiCandidateUrls('/api/notifications/register-token')) {
+          try {
+            const res = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(regPayload)
+            });
+            if (res.ok) break;
+          } catch {
+            // Try next candidate backend URL
+          }
+        }
 
         if (matchedWorker && matchedWorker.pushToken !== token) {
           saveWorkerToCloud({ ...matchedWorker, pushToken: token }).catch(() => {});
+        }
+        if (currentUser.pushToken !== token) {
+          const updatedUser = { ...currentUser, pushToken: token };
+          setCurrentUser(updatedUser);
+          saveUserToCloud(updatedUser).catch(() => {});
         }
       } catch {
         // ignore push token registration errors on unsupported devices
@@ -1168,7 +1233,7 @@ function NativeApp() {
     return () => {
       active = false;
     };
-  }, [currentUser?.id, currentUser?.phone, currentUser?.workerId, regPhone, workers.length]);
+  }, [currentUser?.id, currentUser?.phone, currentUser?.workerId, currentUser?.pushToken, regPhone, workers.length]);
 
   // Handle hardware Back button on Android smoothly without abrupt app exit
   useEffect(() => {
@@ -1698,19 +1763,20 @@ function NativeApp() {
     const callerPhone = currentUser?.phone || (regPhone ? `+91 ${regPhone}` : '+91 9876543210');
 
     // In-app visual notification banner & toast alert
+    const cleanLoc = (customLocation || userLocationName || '').replace(/^Live GPS Area\s*\((.+)\)$/i, '$1').trim();
     setActiveCallAlert({
       workerName: workerName || 'Artisan',
       category: workerCategory || 'Artisan',
       icon: '📞',
       title: `Calling ${workerName || 'Artisan'} (${workerCategory || 'Artisan'})`,
-      message: `New Customer Call Alert: Incoming Quick Karya service request from ${callerName}!`
+      message: `Work inquiry notification sent to ${workerName || 'Artisan'}${cleanLoc ? ` from ${cleanLoc}` : ''}.`
     });
     setTimeout(() => {
       setActiveCallAlert(null);
     }, 4500);
 
     if (Platform.OS === 'android' && ToastAndroid) {
-      ToastAndroid.show(`📞 Calling ${workerName || 'Artisan'}... Service alert dispatched!`, ToastAndroid.LONG);
+      ToastAndroid.show(`Calling ${workerName || 'Artisan'}... Work inquiry alert sent!`, ToastAndroid.LONG);
     }
 
     // Trigger push notification to worker device with explicit customer identity
@@ -1723,8 +1789,10 @@ function NativeApp() {
       'call',
       {
         workerId: workerMeta?.id,
+        userId: (workerMeta as any)?.userId,
         customerId: currentUser?.id,
-        location: customLocation || userLocationName
+        location: cleanLoc || userLocationName,
+        pushToken: workerMeta?.pushToken || workerMeta?.fcmToken
       }
     ).catch(() => {});
 
@@ -1822,12 +1890,13 @@ function NativeApp() {
     const customerPhone = currentUser?.phone || (regPhone ? `+91 ${regPhone}` : '');
 
     // Trigger immediate in-app service request notification banner + worker push alert
+    const cleanGpsLoc = addressText.replace(/^Live GPS Area\s*\((.+)\)$/i, '$1').trim();
     setActiveCallAlert({
       workerName: worker.name,
       category: worker.category,
       icon: '📍',
-      title: `Service Alert & GPS Pin Shared (${worker.name})`,
-      message: `Incoming Quick Karya service request & live Google Maps pin sent to ${worker.name} (${addressText}).`
+      title: `GPS Pin & Inquiry Sent (${worker.name})`,
+      message: `GPS location pin and ${worker.category} work inquiry alert sent to ${worker.name} (${cleanGpsLoc || addressText}).`
     });
     setTimeout(() => {
       setActiveCallAlert(null);
@@ -1842,8 +1911,10 @@ function NativeApp() {
       'gps_share',
       {
         workerId: worker.id,
+        userId: (worker as any).userId,
         customerId: currentUser?.id,
-        location: addressText
+        location: cleanGpsLoc || addressText,
+        pushToken: worker.pushToken || worker.fcmToken
       }
     ).catch(() => {});
 
@@ -2017,11 +2088,7 @@ function NativeApp() {
 
     const existing = ownerMatch;
     const derivedVehicleType: DriverVehicleType | undefined =
-      regCategory === 'Driver'
-        ? regSubRole === 'Truck Driver'
-          ? '6-Wheeler Medium Commercial Truck'
-          : 'Private Car Driver (Family, Outstation, Local Trips)'
-        : undefined;
+      regCategory === 'Driver' ? getVehicleTypeForDriverSubRole(regSubRole) : undefined;
     let targetWorker: WorkerProfile;
 
     if (existing) {
@@ -2169,7 +2236,13 @@ function NativeApp() {
     if (activeWorkerProfile) {
       setRegName(activeWorkerProfile.name || currentUser?.name || '');
       setRegCategory(activeWorkerProfile.category);
-      setRegSubRole(activeWorkerProfile.subRole || '');
+      setRegSubRole(
+        normalizeDriverSubRole(
+          activeWorkerProfile.category,
+          activeWorkerProfile.subRole,
+          activeWorkerProfile.vehicleType
+        )
+      );
       setRegExperience(String(activeWorkerProfile.experience || 1));
       setRegPhone(normalizePhone10(activeWorkerProfile.phone) || cleanUserPhone);
       setRegCity(activeWorkerProfile.city || regCity);

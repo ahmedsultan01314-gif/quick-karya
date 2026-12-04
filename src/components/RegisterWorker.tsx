@@ -32,6 +32,7 @@ import { triggerRegistrationNotification } from '../utils/notifications';
 import { PhotoCropModal } from './PhotoCropModal';
 import { compressPortfolioImageFile } from '../utils/imageResize';
 import { sanitizeWorkPhotos, saveWorkerToCloud } from '../firebase';
+import { getVehicleTypeForDriverSubRole, normalizeDriverSubRole } from '../utils/pricing';
 
 interface RegisterWorkerProps {
   userLocation: UserLocation;
@@ -50,7 +51,11 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
 }) => {
   const [name, setName] = useState(existingWorker?.name || '');
   const [category, setCategory] = useState<ServiceCategory>(existingWorker?.category || 'Plumber');
-  const [subRole, setSubRole] = useState<string>(existingWorker?.subRole || '');
+  const [subRole, setSubRole] = useState<string>(() =>
+    existingWorker
+      ? normalizeDriverSubRole(existingWorker.category, existingWorker.subRole, existingWorker.vehicleType)
+      : ''
+  );
   const [experience, setExperience] = useState(
     existingWorker?.experience !== undefined ? String(existingWorker.experience) : '4'
   );
@@ -76,7 +81,9 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
     if (existingWorker) {
       setName(existingWorker.name || '');
       setCategory(existingWorker.category || 'Plumber');
-      setSubRole(existingWorker.subRole || '');
+      setSubRole(
+        normalizeDriverSubRole(existingWorker.category, existingWorker.subRole, existingWorker.vehicleType)
+      );
       setExperience(String(existingWorker.experience ?? 4));
       setPhone(existingWorker.phone ? existingWorker.phone.replace(/[^0-9]/g, '').slice(-10) : '');
       if (existingWorker.state) setState(existingWorker.state);
@@ -312,11 +319,7 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
       } catch {}
 
       const derivedVehicleType =
-        category === 'Driver'
-          ? subRole === 'Truck Driver'
-            ? '6-Wheeler Medium Commercial Truck'
-            : 'Private Car Driver (Family, Outstation, Local Trips)'
-          : undefined;
+        category === 'Driver' ? getVehicleTypeForDriverSubRole(subRole) : undefined;
 
       const cleanWorkPhotos = sanitizeWorkPhotos(workPhotos);
       const payload = {
@@ -336,6 +339,8 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
         longitude: userLocation.longitude,
         photo: photo || undefined,
         workPhotos: cleanWorkPhotos,
+        pushToken: existingWorker?.pushToken,
+        fcmToken: existingWorker?.fcmToken,
         userId: currentUserId,
         workerId: existingWorker?.workerId || currentWorkerId
       };

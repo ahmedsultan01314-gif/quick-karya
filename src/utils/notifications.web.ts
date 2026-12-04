@@ -85,6 +85,13 @@ export async function triggerRegistrationNotification(workerName: string, catego
   }
 }
 
+function cleanLocationLabel(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const liveMatch = trimmed.match(/^Live GPS Area\s*\((.+)\)$/i);
+  return liveMatch ? liveMatch[1].trim() : trimmed;
+}
+
 export async function triggerCallWorkerNotification(
   workerName: string,
   workerPhone: string,
@@ -92,22 +99,30 @@ export async function triggerCallWorkerNotification(
   customerName?: string,
   customerPhone?: string,
   actionType: 'call' | 'gps_share' = 'call',
-  extra?: { workerId?: string; customerId?: string; location?: string }
+  extra?: {
+    workerId?: string;
+    userId?: string;
+    customerId?: string;
+    location?: string;
+    pushToken?: string;
+  }
 ) {
-  const callerName = (customerName || 'Customer').trim() || 'Customer';
+  const callerName = (customerName || 'A customer').trim() || 'A customer';
   const callerPhone = (customerPhone || '').trim();
   const isGpsShare = actionType === 'gps_share';
   const trade = category || 'Service';
+  const cleanLoc = cleanLocationLabel(extra?.location);
+  const locClause = cleanLoc ? ` from ${cleanLoc}` : '';
 
-  const workerAlertTitle = '🔔 Quick Karya se kaam aaya!';
+  const workerAlertTitle = 'Quick Karya — New Work Inquiry';
   const workerAlertBody = isGpsShare
-    ? `Quick Karya se kaam aaya! ${callerName} ne ${trade} kaam ke liye live location pin & request bheji hai.${extra?.location ? ` (${extra.location})` : ''}`
-    : `Quick Karya se kaam aaya! ${callerName} (${trade}) aapko kaam ke liye call kar rahe hain.${extra?.location ? ` (${extra.location})` : ''}`;
+    ? `${callerName}${locClause} shared a GPS location pin for ${trade} work.`
+    : `${callerName}${locClause} is calling you for ${trade} work.`;
 
   const bannerTitle = isGpsShare
-    ? 'Quick Karya - GPS & Kaam Alert Bheja Gaya'
-    : 'Quick Karya - Call & Kaam Alert Bheja Gaya';
-  const bannerBody = `${workerName} ko "${workerAlertTitle}" notification bheja gaya (${callerName}).`;
+    ? 'GPS Location & Inquiry Alert Sent'
+    : 'Work Inquiry Alert Sent';
+  const bannerBody = `Notification sent to ${workerName} for ${trade} work.`;
 
   dispatchInAppBanner(bannerTitle, bannerBody, 'call');
 
@@ -115,16 +130,21 @@ export async function triggerCallWorkerNotification(
     await fetch(getApiUrl('/api/notifications/notify-worker'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
       body: JSON.stringify({
         workerId: extra?.workerId,
+        userId: extra?.userId,
         workerName,
         workerPhone,
+        pushToken: extra?.pushToken,
         category: trade,
         customerId: extra?.customerId,
         customerName: callerName,
         customerPhone: callerPhone,
-        location: extra?.location,
+        location: cleanLoc || undefined,
         actionType,
+        title: workerAlertTitle,
+        message: workerAlertBody,
         skipFirestoreWrite: true
       })
     });

@@ -20,12 +20,14 @@ import {
   deleteCallLogFromCloud,
   saveUserToCloud,
   fetchUserFromCloud,
+  fetchUsersFromCloud,
   saveReviewToCloud,
   fetchReviewsForWorker,
   saveServiceRequestToCloud,
   fetchUserRequests
 } from './src/firebase';
 import { scopeWorkersByArea } from './src/utils/geo';
+import { getVehicleTypeForDriverSubRole } from './src/utils/pricing';
 
 const app = express();
 const PORT = 3000;
@@ -733,48 +735,83 @@ const deviceTokenStore = new Map<string, string>(); // phone (10 digits) or work
 
 // Register device push token (called on app startup/worker sign-in)
 app.post('/api/notifications/register-token', async (req, res) => {
-  const { phone, workerId, token } = req.body;
-  if (!token) return res.status(400).json({ error: 'Token is required' });
+  const { phone, workerId, userId, token } = req.body;
+  if (!token || typeof token !== 'string') {
+    return res.status(400).json({ error: 'Token is required' });
+  }
+  const cleanToken = token.trim();
   const clean = phone ? normalizePhone10(phone) : '';
   if (clean) {
-    deviceTokenStore.set(clean, token);
+    deviceTokenStore.set(clean, cleanToken);
   }
   if (workerId) {
-    deviceTokenStore.set(workerId, token);
+    deviceTokenStore.set(workerId, cleanToken);
   }
+  if (userId) {
+    deviceTokenStore.set(userId, cleanToken);
+  }
+
   for (const w of workers) {
     if (
       (workerId && (w.id === workerId || w.workerId === workerId)) ||
+      (userId && (w.id === userId || (w as any).userId === userId)) ||
       (clean && normalizePhone10(w.phone) === clean)
     ) {
-      w.pushToken = token;
+      if (w.pushToken !== cleanToken) {
+        w.pushToken = cleanToken;
+        saveWorkerToCloud(w).catch(() => {});
+      }
     }
   }
+
+  if (userId) {
+    fetchUserFromCloud(userId)
+      .then((userDoc) => {
+        if (userDoc && userDoc.pushToken !== cleanToken) {
+          saveUserToCloud({ ...userDoc, pushToken: cleanToken }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }
+
   return res.json({ success: true, registered: true });
 });
 
+function cleanNotifyLocation(raw?: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const liveMatch = trimmed.match(/^Live GPS Area\s*\((.+)\)$/i);
+  return liveMatch ? liveMatch[1].trim() : trimmed;
+}
+
 // Targeted Worker Push Notification:
-// When customer taps 'Call Worker' or shares GPS pin, notify worker with "Quick Karya se kaam aaya!"
+// When customer taps 'Call Worker' or shares GPS pin, notify worker in clean English
 app.post('/api/notifications/notify-worker', async (req, res) => {
   const {
     workerId,
+    userId,
     workerPhone,
+    pushToken: clientPushToken,
     customerName,
     customerPhone,
     category,
     location,
     actionType
   } = req.body;
-  const cleanWorkerPhone = normalizePhone10(workerPhone || '');
-  const callerName = customerName?.trim() || 'Customer';
-  const callerPhone = customerPhone?.trim() || 'Mobile Caller';
-  const trade = category || 'Service';
-  const isGpsShare = actionType === 'gps_share';
 
-  const notificationTitle = '🔔 Quick Karya se kaam aaya!';
+  const cleanWorkerPhone = normalizePhone10(workerPhone || '');
+  const callerName = (typeof customerName === 'string' ? customerName.trim().slice(0, 60) : '') || 'A customer';
+  const callerPhone = typeof customerPhone === 'string' ? customerPhone.trim().slice(0, 24) : '';
+  const trade = (typeof category === 'string' ? category.trim().slice(0, 64) : '') || 'Service';
+  const isGpsShare = actionType === 'gps_share';
+  const cleanLoc = cleanNotifyLocation(location).slice(0, 120);
+  const locClause = cleanLoc ? ` from ${cleanLoc}` : '';
+
+  const notificationTitle = 'Quick Karya — New Work Inquiry';
   const notificationBody = isGpsShare
-    ? `Quick Karya se kaam aaya! ${callerName} ne ${trade} kaam ke liye live location pin & request bheji hai.${location ? ` (${location})` : ''}`
-    : `Quick Karya se kaam aaya! ${callerName} (${trade}) aapko kaam ke liye call kar rahe hain.${location ? ` (${location})` : ''}`;
+    ? `${callerName}${locClause} shared a GPS location pin for ${trade} work.`
+    : `${callerName}${locClause} is calling you for ${trade} work.`;
 
   // Outgoing SMS alert dispatch when SMS gateway env vars are configured (no Firestore alert history saved)
   let smsDispatched = false;
@@ -791,7 +828,7 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
         const params = new URLSearchParams();
         params.append('To', `+91${cleanWorkerPhone}`);
         params.append('From', twilioNumber);
-        params.append('Body', notificationBody);
+        params.append('Body', `${notificationTitle}: ${notificationBody}`);
         const twilioRes = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${twilioSid}/Messages.json`, {
           method: 'POST',
           headers: {
@@ -814,7 +851,7 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
           },
           body: JSON.stringify({
             route: 'q',
-            message: notificationBody,
+            message: `${notificationTitle}: ${notificationBody}`,
             flash: 0,
             numbers: cleanWorkerPhone
           })
@@ -828,7 +865,7 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
         const tparams = new URLSearchParams();
         tparams.append('apikey', textlocalKey);
         tparams.append('numbers', `91${cleanWorkerPhone}`);
-        tparams.append('message', notificationBody);
+        tparams.append('message', `${notificationTitle}: ${notificationBody}`);
         tparams.append('sender', process.env.TEXTLOCAL_SENDER || 'TXTLCL');
         const tlRes = await fetch('https://api.textlocal.in/send/', {
           method: 'POST',
@@ -842,30 +879,55 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
     }
   }
 
-  // Lookup target worker's registered FCM / Expo device token (memory + cloud fallback)
-  let targetToken = (workerId && deviceTokenStore.get(workerId)) || (cleanWorkerPhone && deviceTokenStore.get(cleanWorkerPhone));
-  if (!targetToken) {
-    let matchedWorker = workers.find(
+  // Collect all unique candidate push tokens for target worker (client payload, memory cache, workers & users collections)
+  const candidateTokens = new Set<string>();
+  const addToken = (t?: unknown) => {
+    if (typeof t === 'string' && t.trim()) candidateTokens.add(t.trim());
+  };
+
+  addToken(clientPushToken);
+  if (workerId) addToken(deviceTokenStore.get(workerId));
+  if (userId) addToken(deviceTokenStore.get(userId));
+  if (cleanWorkerPhone) addToken(deviceTokenStore.get(cleanWorkerPhone));
+
+  let matchedWorker = workers.find(
+    (w) =>
+      (workerId && (w.id === workerId || w.workerId === workerId)) ||
+      (userId && (w.id === userId || (w as any).userId === userId)) ||
+      (cleanWorkerPhone && normalizePhone10(w.phone) === cleanWorkerPhone)
+  );
+  addToken(matchedWorker?.pushToken);
+  addToken(matchedWorker?.fcmToken);
+
+  if (candidateTokens.size === 0) {
+    const cloudWorkers = await fetchWorkersFromCloud().catch(() => []);
+    matchedWorker = cloudWorkers.find(
       (w) =>
         (workerId && (w.id === workerId || w.workerId === workerId)) ||
+        (userId && (w.id === userId || (w as any).userId === userId)) ||
         (cleanWorkerPhone && normalizePhone10(w.phone) === cleanWorkerPhone)
     );
-    if (!matchedWorker) {
-      const cloudWorkers = await fetchWorkersFromCloud().catch(() => []);
-      matchedWorker = cloudWorkers.find(
-        (w) =>
-          (workerId && (w.id === workerId || w.workerId === workerId)) ||
-          (cleanWorkerPhone && normalizePhone10(w.phone) === cleanWorkerPhone)
-      );
-    }
-    targetToken = matchedWorker?.fcmToken || matchedWorker?.pushToken;
+    addToken(matchedWorker?.pushToken);
+    addToken(matchedWorker?.fcmToken);
   }
 
-  console.log(`[Targeted Push Notification] To Worker Phone: +91${cleanWorkerPhone}, Token: ${targetToken || 'Pending device connection'}`);
-  console.log(`[Targeted Push Message] "${notificationBody}"`);
+  if (candidateTokens.size === 0) {
+    const cloudUsers = await fetchUsersFromCloud().catch(() => []);
+    const matchedUser = cloudUsers.find(
+      (u) =>
+        (userId && u.id === userId) ||
+        (matchedWorker && ((matchedWorker as any).userId === u.id || (u.workerId && matchedWorker.workerId === u.workerId))) ||
+        (cleanWorkerPhone && normalizePhone10(u.phone) === cleanWorkerPhone)
+    );
+    addToken(matchedUser?.pushToken);
+    addToken(matchedUser?.fcmToken);
+  }
+
+  const tokensList = Array.from(candidateTokens);
+  console.log(`[Targeted Push Notification] To Worker Phone: +91${cleanWorkerPhone}, Tokens: ${tokensList.length || 'None'}`);
 
   let dispatched = false;
-  if (targetToken) {
+  for (const targetToken of tokensList) {
     if (targetToken.startsWith('ExponentPushToken') || targetToken.startsWith('ExpoPushToken')) {
       try {
         const expoRes = await fetch('https://exp.host/--/api/v2/push/send', {
@@ -877,23 +939,34 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
             title: notificationTitle,
             body: notificationBody,
             data: {
-              type: 'CALL_REQUEST',
-              workerId: workerId || undefined,
+              type: 'WORK_INQUIRY',
+              url: 'quickkarya://home',
+              workerId: workerId || matchedWorker?.id || undefined,
               customerName: callerName,
-              customerPhone: callerPhone,
+              customerPhone: callerPhone || undefined,
               workerPhone: cleanWorkerPhone,
-              category: trade
+              category: trade,
+              location: cleanLoc || undefined,
+              actionType: actionType || 'call'
             },
             channelId: 'quick-karya-alerts',
             priority: 'high'
           })
         });
-        if (expoRes.ok) dispatched = true;
+        if (expoRes.ok) {
+          const expoJson = (await expoRes.json().catch(() => null)) as any;
+          const ticket = Array.isArray(expoJson?.data) ? expoJson.data[0] : expoJson?.data;
+          if (!ticket || ticket.status === 'ok') {
+            dispatched = true;
+          } else {
+            console.warn('Expo Push ticket warning:', ticket);
+          }
+        }
       } catch (err) {
         console.warn('Expo Push dispatch error:', err);
       }
     } else {
-      // Direct Firebase Cloud Messaging (FCM) HTTP v1 / legacy dispatch
+      // Direct Firebase Cloud Messaging (FCM) legacy dispatch
       const fcmKey = process.env.FCM_SERVER_KEY || process.env.FIREBASE_SERVER_KEY;
       if (fcmKey) {
         try {
@@ -909,13 +982,17 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
               notification: {
                 title: notificationTitle,
                 body: notificationBody,
-                sound: 'default'
+                sound: 'default',
+                android_channel_id: 'quick-karya-alerts'
               },
               data: {
+                type: 'WORK_INQUIRY',
+                url: 'quickkarya://home',
                 customerName: callerName,
-                customerPhone: callerPhone,
+                customerPhone: callerPhone || '',
                 workerPhone: cleanWorkerPhone,
-                category: trade
+                category: trade,
+                location: cleanLoc
               }
             })
           });
@@ -930,6 +1007,7 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
   return res.json({
     success: true,
     dispatched: dispatched || smsDispatched,
+    pushDispatched: dispatched,
     smsDispatched,
     message: `Targeted notification routed to worker +91${cleanWorkerPhone}`,
     notificationTitle,
@@ -1184,11 +1262,7 @@ app.post('/api/workers', async (req, res) => {
 
   const resolvedVehicleType =
     vehicleType ||
-    (category === 'Driver' && subRole
-      ? subRole === 'Truck Driver'
-        ? '6-Wheeler Medium Commercial Truck'
-        : 'Private Car Driver (Family, Outstation, Local Trips)'
-      : undefined);
+    (category === 'Driver' && subRole ? getVehicleTypeForDriverSubRole(subRole) : undefined);
 
   if (existingWorker) {
     // Update existing worker profile in-place
