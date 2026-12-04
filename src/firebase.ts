@@ -12,6 +12,7 @@ import {
   where,
   runTransaction,
   onSnapshot,
+  limit,
   type Firestore
 } from 'firebase/firestore';
 import {
@@ -2400,29 +2401,49 @@ export async function fetchUserRequests(userId: string, isWorker: boolean): Prom
 }
 
 /**
- * Worker Notifications ("Quick Karya se kaam aaya!")
+ * Real-time worker work inquiry notification signal (ephemeral delivery via Firestore; not shown as Profile alert history).
  */
 export async function saveWorkerNotificationToCloud(notif: WorkerNotification): Promise<void> {
   if (!db) return;
   const phone10 = normalizePhone10(notif.workerPhoneNormalized || notif.workerPhone);
   if (!isGenuinePhone10(phone10)) return;
-  if (
-    isMockOrTestProfile({ id: notif.workerId, name: notif.workerName, phone: phone10 }) ||
-    isMockOrTestProfile({ name: notif.customerName })
-  ) {
+  const rawWorkerName = (notif.workerName || '').trim().slice(0, 100);
+  if (!rawWorkerName || isMockOrTestProfile({ id: notif.workerId, name: rawWorkerName, phone: phone10 })) {
     return;
   }
 
+  const rawCustomerName = (notif.customerName || '').trim().slice(0, 100);
+  const safeCustomerName =
+    rawCustomerName && !isMockOrTestProfile({ name: rawCustomerName })
+      ? rawCustomerName
+      : 'A customer';
+
+  const rawId = (notif.id || `wn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`)
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 128);
+  const safeId = rawId.length >= 2 && !isMockOrTestProfile({ id: rawId })
+    ? rawId
+    : `wn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const rawWorkerId = (notif.workerId || '').trim().slice(0, 128);
+  const safeWorkerId =
+    rawWorkerId.length >= 2 && !isMockOrTestProfile({ id: rawWorkerId }) && /^[a-zA-Z0-9_-]+$/.test(rawWorkerId)
+      ? rawWorkerId
+      : `w_${phone10}`;
+
+  const rawWorkerPhone = (notif.workerPhone || '').trim().slice(0, 24);
+  const safeWorkerPhone = rawWorkerPhone.length >= 10 ? rawWorkerPhone : `+91${phone10}`;
+
   try {
     const cleanPayload: WorkerNotification = {
-      id: notif.id,
-      workerId: notif.workerId || `w_${phone10}`,
-      workerPhone: notif.workerPhone,
+      id: safeId,
+      workerId: safeWorkerId,
+      workerPhone: safeWorkerPhone,
       workerPhoneNormalized: phone10,
-      workerName: notif.workerName.trim().slice(0, 100),
+      workerName: rawWorkerName,
       workerCategory: notif.workerCategory ? notif.workerCategory.slice(0, 64) : undefined,
       customerId: notif.customerId ? notif.customerId.slice(0, 128) : undefined,
-      customerName: (notif.customerName || 'Customer').trim().slice(0, 100),
+      customerName: safeCustomerName,
       customerPhone: notif.customerPhone ? notif.customerPhone.slice(0, 24) : undefined,
       actionType: notif.actionType,
       title: notif.title.slice(0, 140),
@@ -2432,10 +2453,10 @@ export async function saveWorkerNotificationToCloud(notif: WorkerNotification): 
       createdAt: notif.createdAt || new Date().toISOString()
     };
 
-    await setDoc(doc(db, WORKER_NOTIFICATIONS_COLLECTION, notif.id), stripUndefined(cleanPayload));
+    await setDoc(doc(db, WORKER_NOTIFICATIONS_COLLECTION, safeId), stripUndefined(cleanPayload));
   } catch (err) {
     if (isPermissionDeniedError(err)) {
-      handleFirestoreError(err, OperationType.WRITE, `${WORKER_NOTIFICATIONS_COLLECTION}/${notif.id}`);
+      handleFirestoreError(err, OperationType.WRITE, `${WORKER_NOTIFICATIONS_COLLECTION}/${safeId}`);
     }
     console.warn('Could not save worker notification to Firestore:', err);
   }
@@ -2443,38 +2464,84 @@ export async function saveWorkerNotificationToCloud(notif: WorkerNotification): 
 
 export function subscribeWorkerNotificationsFromCloud(
   workerPhone: string | undefined,
-  workerId: string | undefined,
+  workerIdOrIds: string | string[] | undefined,
   onUpdate: (notifications: WorkerNotification[]) => void
 ) {
   const phone10 = normalizePhone10(workerPhone);
-  if (!db || (!isGenuinePhone10(phone10) && !workerId)) {
+  const rawIds = Array.isArray(workerIdOrIds)
+    ? workerIdOrIds
+    : workerIdOrIds
+      ? [workerIdOrIds]
+      : [];
+
+  const candidateIds = Array.from(
+    new Set(
+      rawIds
+        .map((id) => (typeof id === 'string' ? id.trim() : ''))
+        .filter((id) => id.length >= 2 && id.length <= 128 && !isMockOrTestProfile({ id }))
+    )
+  ).slice(0, 3);
+
+  if (!db || (!isGenuinePhone10(phone10) && candidateIds.length === 0)) {
     onUpdate([]);
     return () => {};
   }
 
   try {
     const notifRef = collection(db, WORKER_NOTIFICATIONS_COLLECTION);
-    const q = isGenuinePhone10(phone10)
-      ? query(notifRef, where('workerPhoneNormalized', '==', phone10))
-      : query(notifRef, where('workerId', '==', workerId!));
+    const buckets = new Map<string, Map<string, WorkerNotification>>();
+    const unsubscribers: Array<() => void> = [];
 
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const list: WorkerNotification[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as WorkerNotification;
-          if (data && data.title && data.message) {
-            list.push({ ...data, id: docSnap.id });
-          }
+    const emitMerged = () => {
+      const merged = new Map<string, WorkerNotification>();
+      buckets.forEach((bucketMap) => {
+        bucketMap.forEach((item, id) => {
+          merged.set(id, item);
         });
-        list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-        onUpdate(list.slice(0, 30));
-      },
-      (err) => {
-        console.warn('Worker notifications subscription error:', err);
-      }
-    );
+      });
+      const list = Array.from(merged.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      onUpdate(list.slice(0, 20));
+    };
+
+    const attachBucket = (key: string, q: ReturnType<typeof query>) => {
+      const unsub = onSnapshot(
+        q,
+        (snapshot) => {
+          const nextBucket = new Map<string, WorkerNotification>();
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data() as WorkerNotification;
+            if (data && data.title && data.message) {
+              nextBucket.set(docSnap.id, { ...data, id: docSnap.id });
+            }
+          });
+          buckets.set(key, nextBucket);
+          emitMerged();
+        },
+        (err) => {
+          console.warn(`Worker notifications subscription error (${key}):`, err);
+        }
+      );
+      unsubscribers.push(unsub);
+    };
+
+    if (isGenuinePhone10(phone10)) {
+      attachBucket(`phone:${phone10}`, query(notifRef, where('workerPhoneNormalized', '==', phone10), limit(15)));
+    }
+    for (const wid of candidateIds) {
+      attachBucket(`id:${wid}`, query(notifRef, where('workerId', '==', wid), limit(15)));
+    }
+
+    return () => {
+      unsubscribers.forEach((u) => {
+        try {
+          u();
+        } catch {
+          // ignore cleanup error
+        }
+      });
+    };
   } catch (err) {
     console.warn('Worker notifications listener init error:', err);
     return () => {};

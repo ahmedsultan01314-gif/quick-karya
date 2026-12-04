@@ -462,8 +462,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="w-full py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-xs font-bold text-[#001F3F] flex items-center justify-between cursor-pointer transition-all"
             >
               <span className="flex items-center gap-2">
-                <Share2 className="w-4 h-4 text-[#FFA500]" />
-                <span>{shareCopied ? '✓ App Invite Link Copied!' : 'Share App with Friends'}</span>
+                <img
+                  src="/assets/icon.png"
+                  alt="Quick Karya Logo"
+                  className="w-5 h-5 rounded-md object-cover border border-amber-400/70 shadow-xs shrink-0"
+                />
+                <span>{shareCopied ? '✓ App Invite Link Copied!' : 'Share Quick Karya App with Friends'}</span>
               </span>
               <ChevronRight className="w-4 h-4 text-amber-600" />
             </button>

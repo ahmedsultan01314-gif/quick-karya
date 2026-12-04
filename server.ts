@@ -24,7 +24,8 @@ import {
   saveReviewToCloud,
   fetchReviewsForWorker,
   saveServiceRequestToCloud,
-  fetchUserRequests
+  fetchUserRequests,
+  saveWorkerNotificationToCloud
 } from './src/firebase';
 import { scopeWorkersByArea } from './src/utils/geo';
 import { getVehicleTypeForDriverSubRole } from './src/utils/pricing';
@@ -789,16 +790,25 @@ function cleanNotifyLocation(raw?: unknown): string {
 // When customer taps 'Call Worker' or shares GPS pin, notify worker in clean English
 app.post('/api/notifications/notify-worker', async (req, res) => {
   const {
+    notificationId: clientNotificationId,
     workerId,
     userId,
+    workerName,
     workerPhone,
     pushToken: clientPushToken,
+    customerId,
     customerName,
     customerPhone,
     category,
     location,
-    actionType
+    actionType,
+    skipFirestoreWrite
   } = req.body;
+
+  const notificationId =
+    typeof clientNotificationId === 'string' && clientNotificationId.trim().length >= 2
+      ? clientNotificationId.trim().slice(0, 128)
+      : `wn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   const cleanWorkerPhone = normalizePhone10(workerPhone || '');
   const callerName = (typeof customerName === 'string' ? customerName.trim().slice(0, 60) : '') || 'A customer';
@@ -810,12 +820,63 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
 
   const notificationTitle = 'Quick Karya — New Work Inquiry';
   const notificationBody = isGpsShare
-    ? `${callerName}${locClause} shared a GPS location pin for ${trade} work.`
-    : `${callerName}${locClause} is calling you for ${trade} work.`;
+    ? `${callerName}${locClause} shared a GPS location pin regarding ${trade} work.`
+    : `${callerName}${locClause} is calling you regarding ${trade} work.`;
 
-  // Outgoing SMS alert dispatch when SMS gateway env vars are configured (no Firestore alert history saved)
+  // Match worker record first so both workerId and workerPhoneNormalized align cleanly
+  let matchedWorker = workers.find(
+    (w) =>
+      (workerId && (w.id === workerId || w.workerId === workerId)) ||
+      (userId && (w.id === userId || (w as any).userId === userId)) ||
+      (cleanWorkerPhone && normalizePhone10(w.phone) === cleanWorkerPhone)
+  );
+  if (!matchedWorker) {
+    const cloudWorkers = await fetchWorkersFromCloud().catch(() => []);
+    matchedWorker = cloudWorkers.find(
+      (w) =>
+        (workerId && (w.id === workerId || w.workerId === workerId)) ||
+        (userId && (w.id === userId || (w as any).userId === userId)) ||
+        (cleanWorkerPhone && normalizePhone10(w.phone) === cleanWorkerPhone)
+    );
+  }
+
+  const effectiveWorkerPhone10 = isGenuinePhone10(cleanWorkerPhone)
+    ? cleanWorkerPhone
+    : normalizePhone10(matchedWorker?.phone || '');
+  const effectiveWorkerId = workerId || matchedWorker?.id || (effectiveWorkerPhone10 ? `w_${effectiveWorkerPhone10}` : undefined);
+  const effectiveWorkerName =
+    (typeof workerName === 'string' && workerName.trim()) || matchedWorker?.name || 'Artisan';
+
+  // Emit real-time ephemeral Firestore signal so active worker devices receive the tray alert even without EAS FCM keys
+  let cloudSignalDispatched = false;
+  if (!skipFirestoreWrite && isGenuinePhone10(effectiveWorkerPhone10) && effectiveWorkerId) {
+    try {
+      await saveWorkerNotificationToCloud({
+        id: notificationId,
+        workerId: effectiveWorkerId,
+        workerPhone: matchedWorker?.phone || workerPhone || `+91${effectiveWorkerPhone10}`,
+        workerPhoneNormalized: effectiveWorkerPhone10,
+        workerName: effectiveWorkerName,
+        workerCategory: trade,
+        customerId: typeof customerId === 'string' ? customerId : undefined,
+        customerName: callerName,
+        customerPhone: callerPhone || undefined,
+        actionType: isGpsShare ? 'gps_share' : 'call',
+        title: notificationTitle,
+        message: notificationBody,
+        location: cleanLoc || undefined,
+        read: false,
+        createdAt: new Date().toISOString()
+      });
+      cloudSignalDispatched = true;
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  // Outgoing SMS alert dispatch when SMS gateway env vars are configured (no Firestore alert history shown in Profile)
   let smsDispatched = false;
-  if (isGenuinePhone10(cleanWorkerPhone)) {
+  if (isGenuinePhone10(effectiveWorkerPhone10)) {
     const twilioSid = process.env.TWILIO_ACCOUNT_SID;
     const twilioAuth = process.env.TWILIO_AUTH_TOKEN;
     const twilioNumber = process.env.TWILIO_PHONE_NUMBER;
@@ -826,7 +887,7 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
       try {
         const authHeader = Buffer.from(`${twilioSid}:${twilioAuth}`).toString('base64');
         const params = new URLSearchParams();
-        params.append('To', `+91${cleanWorkerPhone}`);
+        params.append('To', `+91${effectiveWorkerPhone10}`);
         params.append('From', twilioNumber);
         params.append('Body', `${notificationTitle}: ${notificationBody}`);
         const twilioRes = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${twilioSid}/Messages.json`, {
@@ -853,7 +914,7 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
             route: 'q',
             message: `${notificationTitle}: ${notificationBody}`,
             flash: 0,
-            numbers: cleanWorkerPhone
+            numbers: effectiveWorkerPhone10
           })
         });
         if (f2Res.ok) smsDispatched = true;
@@ -864,7 +925,7 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
       try {
         const tparams = new URLSearchParams();
         tparams.append('apikey', textlocalKey);
-        tparams.append('numbers', `91${cleanWorkerPhone}`);
+        tparams.append('numbers', `91${effectiveWorkerPhone10}`);
         tparams.append('message', `${notificationTitle}: ${notificationBody}`);
         tparams.append('sender', process.env.TEXTLOCAL_SENDER || 'TXTLCL');
         const tlRes = await fetch('https://api.textlocal.in/send/', {
@@ -887,29 +948,14 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
 
   addToken(clientPushToken);
   if (workerId) addToken(deviceTokenStore.get(workerId));
+  if (matchedWorker?.id) addToken(deviceTokenStore.get(matchedWorker.id));
+  if (matchedWorker?.workerId) addToken(deviceTokenStore.get(matchedWorker.workerId));
   if (userId) addToken(deviceTokenStore.get(userId));
-  if (cleanWorkerPhone) addToken(deviceTokenStore.get(cleanWorkerPhone));
+  if ((matchedWorker as any)?.userId) addToken(deviceTokenStore.get((matchedWorker as any).userId));
+  if (effectiveWorkerPhone10) addToken(deviceTokenStore.get(effectiveWorkerPhone10));
 
-  let matchedWorker = workers.find(
-    (w) =>
-      (workerId && (w.id === workerId || w.workerId === workerId)) ||
-      (userId && (w.id === userId || (w as any).userId === userId)) ||
-      (cleanWorkerPhone && normalizePhone10(w.phone) === cleanWorkerPhone)
-  );
   addToken(matchedWorker?.pushToken);
   addToken(matchedWorker?.fcmToken);
-
-  if (candidateTokens.size === 0) {
-    const cloudWorkers = await fetchWorkersFromCloud().catch(() => []);
-    matchedWorker = cloudWorkers.find(
-      (w) =>
-        (workerId && (w.id === workerId || w.workerId === workerId)) ||
-        (userId && (w.id === userId || (w as any).userId === userId)) ||
-        (cleanWorkerPhone && normalizePhone10(w.phone) === cleanWorkerPhone)
-    );
-    addToken(matchedWorker?.pushToken);
-    addToken(matchedWorker?.fcmToken);
-  }
 
   if (candidateTokens.size === 0) {
     const cloudUsers = await fetchUsersFromCloud().catch(() => []);
@@ -917,14 +963,15 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
       (u) =>
         (userId && u.id === userId) ||
         (matchedWorker && ((matchedWorker as any).userId === u.id || (u.workerId && matchedWorker.workerId === u.workerId))) ||
-        (cleanWorkerPhone && normalizePhone10(u.phone) === cleanWorkerPhone)
+        (effectiveWorkerPhone10 && normalizePhone10(u.phone) === effectiveWorkerPhone10)
     );
     addToken(matchedUser?.pushToken);
     addToken(matchedUser?.fcmToken);
+    if (matchedUser?.id) addToken(deviceTokenStore.get(matchedUser.id));
   }
 
   const tokensList = Array.from(candidateTokens);
-  console.log(`[Targeted Push Notification] To Worker Phone: +91${cleanWorkerPhone}, Tokens: ${tokensList.length || 'None'}`);
+  console.log(`[Targeted Push Notification] To Worker Phone: +91${effectiveWorkerPhone10}, Tokens: ${tokensList.length || 'None'}`);
 
   let dispatched = false;
   for (const targetToken of tokensList) {
@@ -941,10 +988,11 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
             data: {
               type: 'WORK_INQUIRY',
               url: 'quickkarya://home',
-              workerId: workerId || matchedWorker?.id || undefined,
+              notificationId,
+              workerId: effectiveWorkerId,
               customerName: callerName,
               customerPhone: callerPhone || undefined,
-              workerPhone: cleanWorkerPhone,
+              workerPhone: effectiveWorkerPhone10,
               category: trade,
               location: cleanLoc || undefined,
               actionType: actionType || 'call'
@@ -988,9 +1036,10 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
               data: {
                 type: 'WORK_INQUIRY',
                 url: 'quickkarya://home',
+                notificationId,
                 customerName: callerName,
                 customerPhone: callerPhone || '',
-                workerPhone: cleanWorkerPhone,
+                workerPhone: effectiveWorkerPhone10,
                 category: trade,
                 location: cleanLoc
               }
@@ -1006,10 +1055,11 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
 
   return res.json({
     success: true,
-    dispatched: dispatched || smsDispatched,
+    dispatched: dispatched || smsDispatched || cloudSignalDispatched,
     pushDispatched: dispatched,
     smsDispatched,
-    message: `Targeted notification routed to worker +91${cleanWorkerPhone}`,
+    cloudSignalDispatched,
+    message: `Targeted notification routed to worker +91${effectiveWorkerPhone10}`,
     notificationTitle,
     notificationMessage: notificationBody
   });

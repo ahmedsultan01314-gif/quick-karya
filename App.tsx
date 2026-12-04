@@ -71,7 +71,8 @@ import {
   purgeLocalStorageArtifacts,
   signInWithEmail,
   signUpWithEmail,
-  sanitizeWorkPhotos
+  sanitizeWorkPhotos,
+  subscribeWorkerNotificationsFromCloud
 } from './src/firebase';
 import {
   configureNativeGoogleSignIn,
@@ -82,7 +83,10 @@ import {
   setupNotifications,
   registerForWorkerPushTokenAsync,
   triggerRegistrationNotification,
-  triggerCallWorkerNotification
+  triggerCallWorkerNotification,
+  triggerIncomingWorkerLocalNotification,
+  markNotificationIdDelivered,
+  hasNotificationIdBeenDelivered
 } from './src/utils/notifications';
 import {
   addCallRecord,
@@ -400,6 +404,7 @@ function NativeApp() {
     message?: string;
     icon?: string;
   } | null>(null);
+  const seenWorkerNotifIdsRef = useRef<Set<string>>(new Set());
   const [nativeCallHistory, setNativeCallHistory] = useState<CallLogRecord[]>(() => {
     try {
       return getCallHistory();
@@ -1133,6 +1138,10 @@ function NativeApp() {
         const content = notification?.request?.content;
         if (!content) return;
         const data = (content.data || {}) as Record<string, any>;
+        if (typeof data.notificationId === 'string' && data.notificationId.trim()) {
+          markNotificationIdDelivered(data.notificationId);
+          seenWorkerNotifIdsRef.current.add(data.notificationId.trim());
+        }
         if (content.title || content.body) {
           setActiveCallAlert({
             workerName: String(data.customerName || 'Customer'),
@@ -1234,6 +1243,57 @@ function NativeApp() {
       active = false;
     };
   }, [currentUser?.id, currentUser?.phone, currentUser?.workerId, currentUser?.pushToken, regPhone, workers.length]);
+
+  // Real-time incoming work call & inquiry notification delivery to worker device tray (ephemeral; zero alert history on Profile)
+  useEffect(() => {
+    if (!currentUser) return;
+    const cleanUserPhone = normalizePhone10(currentUser.phone || regPhone);
+    const matchedWorker = workers.find(
+      (w) =>
+        (currentUser.workerId && w.workerId === currentUser.workerId) ||
+        (currentUser.id && (w.id === currentUser.id || (w as any).userId === currentUser.id)) ||
+        (cleanUserPhone && normalizePhone10(w.phone) === cleanUserPhone)
+    );
+    const targetPhone = matchedWorker?.phone || cleanUserPhone;
+    const candidateWorkerIds = [
+      matchedWorker?.id,
+      matchedWorker?.workerId,
+      currentUser.workerId
+    ].filter((v): v is string => typeof v === 'string' && v.trim().length >= 2);
+
+    if (!isGenuinePhone10(targetPhone) && candidateWorkerIds.length === 0) {
+      return;
+    }
+
+    const listenerWindowStartMs = Date.now() - 120_000;
+    const unsubscribeNotifs = subscribeWorkerNotificationsFromCloud(
+      targetPhone,
+      candidateWorkerIds,
+      (notifications) => {
+        for (const notif of notifications) {
+          if (!notif || !notif.id || notif.read) continue;
+          if (seenWorkerNotifIdsRef.current.has(notif.id) || hasNotificationIdBeenDelivered(notif.id)) {
+            continue;
+          }
+          const createdMs = new Date(notif.createdAt).getTime();
+          if (!Number.isFinite(createdMs) || createdMs < listenerWindowStartMs) {
+            seenWorkerNotifIdsRef.current.add(notif.id);
+            continue;
+          }
+          seenWorkerNotifIdsRef.current.add(notif.id);
+          triggerIncomingWorkerLocalNotification(notif).catch(() => {});
+        }
+      }
+    );
+
+    return () => {
+      try {
+        unsubscribeNotifs();
+      } catch {
+        // ignore cleanup error
+      }
+    };
+  }, [currentUser?.id, currentUser?.phone, currentUser?.workerId, regPhone, workers]);
 
   // Handle hardware Back button on Android smoothly without abrupt app exit
   useEffect(() => {
@@ -1759,53 +1819,61 @@ function NativeApp() {
     customLocation?: string
   ) => {
     const cleanPhone = workerPhone.replace(/[^0-9+]/g, '');
-    const callerName = currentUser?.name || regName || 'Customer';
-    const callerPhone = currentUser?.phone || (regPhone ? `+91 ${regPhone}` : '+91 9876543210');
+    const cleanPhone10 = normalizePhone10(cleanPhone);
+    const resolvedWorkerMeta =
+      workerMeta ||
+      workers.find(
+        (w) =>
+          (cleanPhone10 && normalizePhone10(w.phone) === cleanPhone10) ||
+          (workerName && w.name === workerName && (!workerCategory || w.category === workerCategory))
+      );
+    const callerName = currentUser?.name || regName || 'A customer';
+    const callerPhone = currentUser?.phone || (regPhone ? `+91 ${regPhone}` : '');
 
     // In-app visual notification banner & toast alert
     const cleanLoc = (customLocation || userLocationName || '').replace(/^Live GPS Area\s*\((.+)\)$/i, '$1').trim();
     setActiveCallAlert({
-      workerName: workerName || 'Artisan',
-      category: workerCategory || 'Artisan',
+      workerName: workerName || resolvedWorkerMeta?.name || 'Artisan',
+      category: workerCategory || resolvedWorkerMeta?.category || 'Artisan',
       icon: '📞',
-      title: `Calling ${workerName || 'Artisan'} (${workerCategory || 'Artisan'})`,
-      message: `Work inquiry notification sent to ${workerName || 'Artisan'}${cleanLoc ? ` from ${cleanLoc}` : ''}.`
+      title: `Calling ${workerName || resolvedWorkerMeta?.name || 'Artisan'} (${workerCategory || resolvedWorkerMeta?.category || 'Artisan'})`,
+      message: `Work inquiry notification sent to ${workerName || resolvedWorkerMeta?.name || 'Artisan'}${cleanLoc ? ` from ${cleanLoc}` : ''}.`
     });
     setTimeout(() => {
       setActiveCallAlert(null);
     }, 4500);
 
     if (Platform.OS === 'android' && ToastAndroid) {
-      ToastAndroid.show(`Calling ${workerName || 'Artisan'}... Work inquiry alert sent!`, ToastAndroid.LONG);
+      ToastAndroid.show(`Calling ${workerName || resolvedWorkerMeta?.name || 'Artisan'}... Work inquiry alert sent!`, ToastAndroid.LONG);
     }
 
     // Trigger push notification to worker device with explicit customer identity
     triggerCallWorkerNotification(
-      workerName || 'Worker',
+      workerName || resolvedWorkerMeta?.name || 'Artisan',
       cleanPhone,
-      workerCategory || 'Artisan',
+      workerCategory || resolvedWorkerMeta?.category || 'Artisan',
       callerName,
       callerPhone,
       'call',
       {
-        workerId: workerMeta?.id,
-        userId: (workerMeta as any)?.userId,
+        workerId: resolvedWorkerMeta?.id,
+        userId: (resolvedWorkerMeta as any)?.userId,
         customerId: currentUser?.id,
         location: cleanLoc || userLocationName,
-        pushToken: workerMeta?.pushToken || workerMeta?.fcmToken
+        pushToken: resolvedWorkerMeta?.pushToken || resolvedWorkerMeta?.fcmToken
       }
     ).catch(() => {});
 
     // Save call to Call History (Local + AsyncStorage + Cloud Firestore + Backend)
     try {
       addCallRecord({
-        workerId: workerMeta?.id || `w_${cleanPhone.slice(-6)}`,
-        workerName: workerName || workerMeta?.name || 'Artisan',
-        workerCategory: workerCategory || workerMeta?.category || 'Artisan',
+        workerId: resolvedWorkerMeta?.id || `w_${cleanPhone.slice(-6)}`,
+        workerName: workerName || resolvedWorkerMeta?.name || 'Artisan',
+        workerCategory: workerCategory || resolvedWorkerMeta?.category || 'Artisan',
         workerPhone: cleanPhone,
-        workerPhoto: workerMeta?.photo || workerMeta?.avatar,
-        workerCity: workerMeta?.city,
-        workerRating: workerMeta?.rating,
+        workerPhoto: resolvedWorkerMeta?.photo || resolvedWorkerMeta?.avatar,
+        workerCity: resolvedWorkerMeta?.city,
+        workerRating: resolvedWorkerMeta?.rating,
         type: 'phone',
         callerId: currentUser?.id,
         callerName,
@@ -2587,9 +2655,6 @@ function NativeApp() {
                                 {initials}
                               </Text>
                             </View>
-                          )}
-                          {worker.available && (
-                            <View style={styles.avatarOnlineDot} />
                           )}
                         </View>
 
@@ -4041,9 +4106,16 @@ function NativeApp() {
                   }
                 }}
               >
-                <Text style={[styles.settingsMenuBtnText, { color: '#001F3F' }]}>
-                  📤 Share Quick Karya App with Friends
-                </Text>
+                <View style={styles.instagramBtnRow}>
+                  <Image
+                    source={require('./assets/icon.png')}
+                    style={{ width: 22, height: 22, borderRadius: 6, borderWidth: 1, borderColor: '#FFA500' }}
+                    resizeMode="cover"
+                  />
+                  <Text style={[styles.settingsMenuBtnText, { color: '#001F3F' }]}>
+                    Share Quick Karya App with Friends
+                  </Text>
+                </View>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -5904,17 +5976,6 @@ const styles = StyleSheet.create({
     color: '#FFD700',
     fontSize: 15,
     fontWeight: 'bold'
-  },
-  avatarOnlineDot: {
-    position: 'absolute',
-    bottom: -1,
-    right: -1,
-    width: 11,
-    height: 11,
-    borderRadius: 5.5,
-    backgroundColor: '#10b981',
-    borderWidth: 1.5,
-    borderColor: '#ffffff'
   },
   cardDetailsCol: {
     flex: 1

@@ -79,12 +79,6 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
                 ) : (
                   <span>{initials || 'WK'}</span>
                 )}
-                {worker.available && (
-                  <span
-                    title="Available Now"
-                    className="absolute bottom-0 right-0 w-3 h-3 bg-[#FFA500] border-2 border-white rounded-full z-10"
-                  />
-                )}
               </div>
             );
           })()}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   ActiveTab,
   ServiceCategory,
@@ -33,9 +33,14 @@ import {
   deleteAccountAndAssociatedData,
   isMockOrTestProfile,
   isPurgedAccountProfile,
-  normalizePhone10
+  normalizePhone10,
+  subscribeWorkerNotificationsFromCloud
 } from './firebase';
-import { setupNotifications } from './utils/notifications';
+import {
+  setupNotifications,
+  triggerIncomingWorkerLocalNotification,
+  hasNotificationIdBeenDelivered
+} from './utils/notifications';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
@@ -122,6 +127,7 @@ export default function App() {
 
   const [workers, setWorkers] = useState<WorkerProfile[]>([]);
   const [loadingWorkers, setLoadingWorkers] = useState(false);
+  const seenWorkerNotifIdsRef = useRef<Set<string>>(new Set());
 
   // Fetch full verified & registered worker directory (scoped to selected area client-side)
   const fetchWorkers = useCallback(async () => {
@@ -222,6 +228,55 @@ export default function App() {
       if (typeof unsubscribe === 'function') unsubscribe();
     };
   }, [fetchWorkers]);
+
+  // Real-time incoming work inquiry notification toast/browser alert for active worker (no Profile history)
+  useEffect(() => {
+    if (!currentUser) return;
+    const cleanUserPhone = normalizePhone10(currentUser.phone);
+    const matchedWorker = workers.find(
+      (w) =>
+        (currentUser.workerId && w.workerId === currentUser.workerId) ||
+        (currentUser.id && (w.id === currentUser.id || (w as any).userId === currentUser.id)) ||
+        (cleanUserPhone && normalizePhone10(w.phone) === cleanUserPhone)
+    );
+    const targetPhone = matchedWorker?.phone || cleanUserPhone;
+    const candidateWorkerIds = [
+      matchedWorker?.id,
+      matchedWorker?.workerId,
+      currentUser.workerId
+    ].filter((v): v is string => typeof v === 'string' && v.trim().length >= 2);
+
+    if (!targetPhone && candidateWorkerIds.length === 0) return;
+
+    const listenerWindowStartMs = Date.now() - 120_000;
+    const unsubscribeNotifs = subscribeWorkerNotificationsFromCloud(
+      targetPhone,
+      candidateWorkerIds,
+      (notifications) => {
+        for (const notif of notifications) {
+          if (!notif || !notif.id || notif.read) continue;
+          if (seenWorkerNotifIdsRef.current.has(notif.id) || hasNotificationIdBeenDelivered(notif.id)) {
+            continue;
+          }
+          const createdMs = new Date(notif.createdAt).getTime();
+          if (!Number.isFinite(createdMs) || createdMs < listenerWindowStartMs) {
+            seenWorkerNotifIdsRef.current.add(notif.id);
+            continue;
+          }
+          seenWorkerNotifIdsRef.current.add(notif.id);
+          triggerIncomingWorkerLocalNotification(notif).catch(() => {});
+        }
+      }
+    );
+
+    return () => {
+      try {
+        unsubscribeNotifs();
+      } catch {
+        // ignore cleanup error
+      }
+    };
+  }, [currentUser, workers]);
 
   // Handle browser back button smoothly for Web/PWA
   useEffect(() => {

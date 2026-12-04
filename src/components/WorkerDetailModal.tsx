@@ -83,9 +83,6 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                   <span className="font-black text-xl text-amber-300">{initials}</span>
                 );
               })()}
-              {worker.available && (
-                <span className="absolute bottom-0 right-0 w-4 h-4 rounded-full bg-emerald-500 border-2 border-[#001F3F] z-10" />
-              )}
             </div>
 
             {/* Title Info */}

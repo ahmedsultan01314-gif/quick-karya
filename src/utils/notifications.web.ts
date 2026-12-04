@@ -1,5 +1,6 @@
 // Web notification implementation without importing native expo-notifications
 import { getApiUrl } from '../config';
+import { saveWorkerNotificationToCloud, normalizePhone10 } from '../firebase';
 import type { WorkerNotification } from '../types';
 
 export type NotificationBannerData = {
@@ -12,6 +13,23 @@ export type NotificationBannerData = {
 
 type BannerListener = (banner: NotificationBannerData) => void;
 const bannerListeners = new Set<BannerListener>();
+const deliveredNotificationIds = new Set<string>();
+
+export function markNotificationIdDelivered(id?: string): void {
+  if (!id || typeof id !== 'string') return;
+  const clean = id.trim();
+  if (!clean) return;
+  deliveredNotificationIds.add(clean);
+  if (deliveredNotificationIds.size > 150) {
+    const first = deliveredNotificationIds.values().next().value;
+    if (first) deliveredNotificationIds.delete(first);
+  }
+}
+
+export function hasNotificationIdBeenDelivered(id?: string): boolean {
+  if (!id || typeof id !== 'string') return false;
+  return deliveredNotificationIds.has(id.trim());
+}
 
 export function subscribeToNotificationBanners(listener: BannerListener) {
   bannerListeners.add(listener);
@@ -54,6 +72,10 @@ export async function registerForWorkerPushTokenAsync(): Promise<string | null> 
 }
 
 export async function triggerIncomingWorkerLocalNotification(notif: WorkerNotification): Promise<void> {
+  if (notif.id && hasNotificationIdBeenDelivered(notif.id)) {
+    return;
+  }
+  markNotificationIdDelivered(notif.id);
   dispatchInAppBanner(notif.title, notif.message, 'call');
   if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
     try {
@@ -113,18 +135,40 @@ export async function triggerCallWorkerNotification(
   const trade = category || 'Service';
   const cleanLoc = cleanLocationLabel(extra?.location);
   const locClause = cleanLoc ? ` from ${cleanLoc}` : '';
+  const notificationId = `wn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   const workerAlertTitle = 'Quick Karya — New Work Inquiry';
   const workerAlertBody = isGpsShare
-    ? `${callerName}${locClause} shared a GPS location pin for ${trade} work.`
-    : `${callerName}${locClause} is calling you for ${trade} work.`;
+    ? `${callerName}${locClause} shared a GPS location pin regarding ${trade} work.`
+    : `${callerName}${locClause} is calling you regarding ${trade} work.`;
 
   const bannerTitle = isGpsShare
     ? 'GPS Location & Inquiry Alert Sent'
     : 'Work Inquiry Alert Sent';
-  const bannerBody = `Notification sent to ${workerName} for ${trade} work.`;
+  const bannerBody = `Notification sent to ${workerName} regarding ${trade} work.`;
 
   dispatchInAppBanner(bannerTitle, bannerBody, 'call');
+
+  const cleanWorkerPhone10 = normalizePhone10(workerPhone);
+  if (cleanWorkerPhone10) {
+    saveWorkerNotificationToCloud({
+      id: notificationId,
+      workerId: extra?.workerId || `w_${cleanWorkerPhone10}`,
+      workerPhone: workerPhone || `+91${cleanWorkerPhone10}`,
+      workerPhoneNormalized: cleanWorkerPhone10,
+      workerName: workerName || 'Artisan',
+      workerCategory: trade,
+      customerId: extra?.customerId,
+      customerName: callerName,
+      customerPhone: callerPhone || undefined,
+      actionType,
+      title: workerAlertTitle,
+      message: workerAlertBody,
+      location: cleanLoc || undefined,
+      read: false,
+      createdAt: new Date().toISOString()
+    }).catch(() => {});
+  }
 
   try {
     await fetch(getApiUrl('/api/notifications/notify-worker'), {
@@ -132,6 +176,7 @@ export async function triggerCallWorkerNotification(
       headers: { 'Content-Type': 'application/json' },
       keepalive: true,
       body: JSON.stringify({
+        notificationId,
         workerId: extra?.workerId,
         userId: extra?.userId,
         workerName,
@@ -144,8 +189,7 @@ export async function triggerCallWorkerNotification(
         location: cleanLoc || undefined,
         actionType,
         title: workerAlertTitle,
-        message: workerAlertBody,
-        skipFirestoreWrite: true
+        message: workerAlertBody
       })
     });
   } catch (err) {
