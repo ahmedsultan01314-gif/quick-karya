@@ -238,6 +238,8 @@ export const CallModal: React.FC<CallModalProps> = ({
         .catch(() => {});
     }
 
+    const resolvedLocText = (pickupLocation.trim() || userLocation?.city || '').trim();
+
     // Trigger push notification to worker device with explicit customer identity
     triggerCallWorkerNotification(
       worker.name,
@@ -248,17 +250,23 @@ export const CallModal: React.FC<CallModalProps> = ({
       'call',
       {
         workerId: worker.id,
-        userId: (worker as any).userId,
+        workerCode: worker.workerId,
+        workerEmail: worker.email,
+        userId: worker.userId,
         customerId: currentUser?.id,
-        location: pickupLocation.trim() || userLocation?.city,
+        callerEmail: currentUser?.email,
+        location: resolvedLocText,
         pushToken: worker.pushToken || worker.fcmToken
       }
     ).catch(() => {});
 
-    // Save call to local & cloud Call History
+    // Save call to local & shared Cloud Call History
     try {
       addCallRecord({
         workerId: worker.id,
+        workerUserId: worker.userId,
+        workerCode: worker.workerId,
+        workerEmail: worker.email,
         workerName: worker.name,
         workerCategory: worker.category,
         workerPhone: worker.phone,
@@ -266,9 +274,14 @@ export const CallModal: React.FC<CallModalProps> = ({
         workerCity: worker.city,
         workerRating: worker.rating,
         type: 'phone',
+        callType: 'phone',
+        status: 'outgoing_call',
         callerId: currentUser?.id,
         callerName: currentUser?.name,
-        location: pickupLocation.trim() || userLocation?.city
+        callerEmail: currentUser?.email,
+        callerPhone: currentUser?.phone,
+        location: resolvedLocText || undefined,
+        locationText: resolvedLocText || undefined
       });
     } catch {}
 
@@ -310,6 +323,8 @@ export const CallModal: React.FC<CallModalProps> = ({
         .catch(() => {});
     }
 
+    const resolvedWaLocText = (pickupLocation.trim() || userLocation?.city || '').trim();
+
     triggerCallWorkerNotification(
       worker.name,
       worker.phone,
@@ -319,17 +334,23 @@ export const CallModal: React.FC<CallModalProps> = ({
       'gps_share',
       {
         workerId: worker.id,
-        userId: (worker as any).userId,
+        workerCode: worker.workerId,
+        workerEmail: worker.email,
+        userId: worker.userId,
         customerId: currentUser?.id,
-        location: pickupLocation.trim() || userLocation?.city,
+        callerEmail: currentUser?.email,
+        location: resolvedWaLocText,
         pushToken: worker.pushToken || worker.fcmToken
       }
     ).catch(() => {});
 
-    // Save WhatsApp sharing to Call History
+    // Save WhatsApp sharing to shared Call History
     try {
       addCallRecord({
         workerId: worker.id,
+        workerUserId: worker.userId,
+        workerCode: worker.workerId,
+        workerEmail: worker.email,
         workerName: worker.name,
         workerCategory: worker.category,
         workerPhone: worker.phone,
@@ -337,9 +358,14 @@ export const CallModal: React.FC<CallModalProps> = ({
         workerCity: worker.city,
         workerRating: worker.rating,
         type: 'whatsapp',
+        callType: 'whatsapp',
+        status: 'whatsapp_inquiry',
         callerId: currentUser?.id,
         callerName: currentUser?.name,
-        location: pickupLocation.trim() || userLocation?.city
+        callerEmail: currentUser?.email,
+        callerPhone: currentUser?.phone,
+        location: resolvedWaLocText || undefined,
+        locationText: resolvedWaLocText || undefined
       });
     } catch {}
 

@@ -25,7 +25,10 @@ import {
   fetchReviewsForWorker,
   saveServiceRequestToCloud,
   fetchUserRequests,
-  saveWorkerNotificationToCloud
+  saveWorkerNotificationToCloud,
+  fetchWorkerNotificationsFromCloud,
+  markWorkerNotificationReadInCloud,
+  fetchUserCallLogsFromCloud
 } from './src/firebase';
 import { scopeWorkersByArea } from './src/utils/geo';
 import { getVehicleTypeForDriverSubRole } from './src/utils/pricing';
@@ -49,8 +52,9 @@ app.use((req, res, next) => {
 
 // Cloud-synced worker storage with in-memory cache
 let workers: WorkerProfile[] = [];
-// In-memory call logs store
+// In-memory call logs & worker notification caches
 let serverCallLogs: CallLogRecord[] = [];
+let serverWorkerNotifications: WorkerNotification[] = [];
 
 // Real-time synchronization from Cloud Firestore
 try {
@@ -792,6 +796,8 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
   const {
     notificationId: clientNotificationId,
     workerId,
+    workerCode,
+    workerEmail,
     userId,
     workerName,
     workerPhone,
@@ -799,6 +805,7 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
     customerId,
     customerName,
     customerPhone,
+    callerEmail,
     category,
     location,
     actionType,
@@ -811,6 +818,8 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
       : `wn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   const cleanWorkerPhone = normalizePhone10(workerPhone || '');
+  const cleanReqWorkerEmail = typeof workerEmail === 'string' ? workerEmail.trim().toLowerCase() : '';
+  const cleanReqCallerEmail = typeof callerEmail === 'string' ? callerEmail.trim().toLowerCase() : '';
   const callerName = (typeof customerName === 'string' ? customerName.trim().slice(0, 60) : '') || 'A customer';
   const callerPhone = typeof customerPhone === 'string' ? customerPhone.trim().slice(0, 24) : '';
   const trade = (typeof category === 'string' ? category.trim().slice(0, 64) : '') || 'Service';
@@ -823,11 +832,13 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
     ? `${callerName}${locClause} shared a GPS location pin regarding ${trade} work.`
     : `${callerName}${locClause} is calling you regarding ${trade} work.`;
 
-  // Match worker record first so both workerId and workerPhoneNormalized align cleanly
+  // Match worker record first so all worker identifiers align cleanly
   let matchedWorker = workers.find(
     (w) =>
       (workerId && (w.id === workerId || w.workerId === workerId)) ||
-      (userId && (w.id === userId || (w as any).userId === userId)) ||
+      (workerCode && w.workerId === workerCode) ||
+      (userId && (w.id === userId || w.userId === userId)) ||
+      (cleanReqWorkerEmail && w.email && w.email.trim().toLowerCase() === cleanReqWorkerEmail) ||
       (cleanWorkerPhone && normalizePhone10(w.phone) === cleanWorkerPhone)
   );
   if (!matchedWorker) {
@@ -835,7 +846,9 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
     matchedWorker = cloudWorkers.find(
       (w) =>
         (workerId && (w.id === workerId || w.workerId === workerId)) ||
-        (userId && (w.id === userId || (w as any).userId === userId)) ||
+        (workerCode && w.workerId === workerCode) ||
+        (userId && (w.id === userId || w.userId === userId)) ||
+        (cleanReqWorkerEmail && w.email && w.email.trim().toLowerCase() === cleanReqWorkerEmail) ||
         (cleanWorkerPhone && normalizePhone10(w.phone) === cleanWorkerPhone)
     );
   }
@@ -844,30 +857,49 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
     ? cleanWorkerPhone
     : normalizePhone10(matchedWorker?.phone || '');
   const effectiveWorkerId = workerId || matchedWorker?.id || (effectiveWorkerPhone10 ? `w_${effectiveWorkerPhone10}` : undefined);
+  const effectiveWorkerCode = (typeof workerCode === 'string' && workerCode.trim()) || matchedWorker?.workerId;
+  const effectiveWorkerUserId = (typeof userId === 'string' && userId.trim()) || matchedWorker?.userId;
+  const effectiveWorkerEmail = cleanReqWorkerEmail || (matchedWorker?.email ? matchedWorker.email.trim().toLowerCase() : undefined);
   const effectiveWorkerName =
     (typeof workerName === 'string' && workerName.trim()) || matchedWorker?.name || 'Artisan';
 
-  // Emit real-time ephemeral Firestore signal so active worker devices receive the tray alert even without EAS FCM keys
+  const notifRecord: WorkerNotification | null =
+    isGenuinePhone10(effectiveWorkerPhone10) && effectiveWorkerId
+      ? {
+          id: notificationId,
+          workerId: effectiveWorkerId,
+          workerUserId: effectiveWorkerUserId,
+          workerCode: effectiveWorkerCode,
+          workerEmail: effectiveWorkerEmail,
+          workerPhone: matchedWorker?.phone || workerPhone || `+91${effectiveWorkerPhone10}`,
+          workerPhoneNormalized: effectiveWorkerPhone10,
+          workerName: effectiveWorkerName,
+          workerCategory: trade,
+          customerId: typeof customerId === 'string' ? customerId : undefined,
+          customerName: callerName,
+          customerPhone: callerPhone || undefined,
+          callerEmail: cleanReqCallerEmail || undefined,
+          actionType: isGpsShare ? 'gps_share' : 'call',
+          title: notificationTitle,
+          message: notificationBody,
+          location: cleanLoc || undefined,
+          read: false,
+          createdAt: new Date().toISOString()
+        }
+      : null;
+
+  if (notifRecord) {
+    serverWorkerNotifications = [
+      notifRecord,
+      ...serverWorkerNotifications.filter((n) => n.id !== notifRecord.id)
+    ].slice(0, 100);
+  }
+
+  // Emit real-time Firestore signal so active worker devices receive the tray alert and Settings alert feed
   let cloudSignalDispatched = false;
-  if (!skipFirestoreWrite && isGenuinePhone10(effectiveWorkerPhone10) && effectiveWorkerId) {
+  if (!skipFirestoreWrite && notifRecord) {
     try {
-      await saveWorkerNotificationToCloud({
-        id: notificationId,
-        workerId: effectiveWorkerId,
-        workerPhone: matchedWorker?.phone || workerPhone || `+91${effectiveWorkerPhone10}`,
-        workerPhoneNormalized: effectiveWorkerPhone10,
-        workerName: effectiveWorkerName,
-        workerCategory: trade,
-        customerId: typeof customerId === 'string' ? customerId : undefined,
-        customerName: callerName,
-        customerPhone: callerPhone || undefined,
-        actionType: isGpsShare ? 'gps_share' : 'call',
-        title: notificationTitle,
-        message: notificationBody,
-        location: cleanLoc || undefined,
-        read: false,
-        createdAt: new Date().toISOString()
-      });
+      await saveWorkerNotificationToCloud(notifRecord);
       cloudSignalDispatched = true;
     } catch {
       // Non-fatal
@@ -1065,6 +1097,73 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
   });
 });
 
+// Get incoming work inquiry alerts for a worker (merged in-memory + Cloud Firestore)
+app.get('/api/notifications/worker-alerts', async (req, res) => {
+  const qWorkerId = typeof req.query.workerId === 'string' ? req.query.workerId.trim() : '';
+  const qWorkerCode = typeof req.query.workerCode === 'string' ? req.query.workerCode.trim() : '';
+  const qUserId = typeof req.query.workerUserId === 'string'
+    ? req.query.workerUserId.trim()
+    : typeof req.query.userId === 'string'
+      ? req.query.userId.trim()
+      : '';
+  const qEmail = typeof req.query.workerEmail === 'string'
+    ? req.query.workerEmail.trim().toLowerCase()
+    : typeof req.query.email === 'string'
+      ? req.query.email.trim().toLowerCase()
+      : '';
+  const qPhone10 = normalizePhone10(
+    (typeof req.query.workerPhone === 'string' ? req.query.workerPhone : '') ||
+    (typeof req.query.phone === 'string' ? req.query.phone : '')
+  );
+
+  const cloudAlerts = await fetchWorkerNotificationsFromCloud({
+    phone: qPhone10 || undefined,
+    workerIds: [qWorkerId, qWorkerCode].filter(Boolean),
+    workerUserId: qUserId || undefined,
+    workerEmail: qEmail || undefined,
+    workerCode: qWorkerCode || undefined
+  }).catch(() => []);
+
+  const localFiltered = serverWorkerNotifications.filter((n) => {
+    if (!qWorkerId && !qWorkerCode && !qUserId && !qEmail && !qPhone10) return false;
+    if (qWorkerId && (n.workerId === qWorkerId || n.workerCode === qWorkerId)) return true;
+    if (qWorkerCode && (n.workerCode === qWorkerCode || n.workerId === qWorkerCode)) return true;
+    if (qUserId && (n.workerUserId === qUserId || n.workerId === qUserId)) return true;
+    if (qEmail && n.workerEmail && n.workerEmail.trim().toLowerCase() === qEmail) return true;
+    if (isGenuinePhone10(qPhone10) && normalizePhone10(n.workerPhoneNormalized || n.workerPhone) === qPhone10) return true;
+    return false;
+  });
+
+  const merged = new Map<string, WorkerNotification>();
+  [...cloudAlerts, ...localFiltered].forEach((n) => {
+    if (n && n.id) merged.set(n.id, n);
+  });
+
+  const sorted = Array.from(merged.values())
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 25);
+  return res.json(sorted);
+});
+
+// Mark worker notification(s) as read
+app.post('/api/notifications/mark-read', async (req, res) => {
+  const { id, ids } = req.body || {};
+  const targetIds: string[] = Array.isArray(ids)
+    ? ids.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    : typeof id === 'string' && id.trim().length > 0
+      ? [id.trim()]
+      : [];
+  if (targetIds.length === 0) {
+    return res.status(400).json({ error: 'Provide id or ids to mark read' });
+  }
+  const idSet = new Set(targetIds);
+  serverWorkerNotifications = serverWorkerNotifications.map((n) =>
+    idSet.has(n.id) ? { ...n, read: true } : n
+  );
+  await Promise.all(targetIds.map((nid) => markWorkerNotificationReadInCloud(nid).catch(() => {})));
+  return res.json({ success: true, count: targetIds.length });
+});
+
 // Update Profile & Sync Worker Profile Avatar Photo and Name
 app.put('/api/auth/profile', async (req, res) => {
   const { id, name, profilePhoto, role, phone } = req.body;
@@ -1245,8 +1344,11 @@ app.post('/api/workers', async (req, res) => {
     workPhotos,
     subRole,
     vehicleType,
-    userId
+    userId,
+    email
   } = req.body;
+
+  const cleanWorkerEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
 
   if (!name || !category || experience === undefined || !phone || !city) {
     return res.status(400).json({ error: 'Missing required worker onboarding fields' });
@@ -1342,6 +1444,12 @@ app.post('/api/workers', async (req, res) => {
     if (languages) {
       existingWorker.languages = Array.isArray(languages) ? languages : languages.split(',').map((l: string) => l.trim()).filter(Boolean);
     }
+    if (userId && !existingWorker.userId) {
+      existingWorker.userId = userId;
+    }
+    if (cleanWorkerEmail) {
+      existingWorker.email = cleanWorkerEmail;
+    }
 
     try {
       await saveWorkerToCloud(existingWorker);
@@ -1399,7 +1507,10 @@ app.post('/api/workers', async (req, res) => {
     emergencyAvailable: category === 'Emergency Highway Assistance'
   };
   if (userId) {
-    (newWorker as any).userId = userId;
+    newWorker.userId = userId;
+  }
+  if (cleanWorkerEmail) {
+    newWorker.email = cleanWorkerEmail;
   }
 
   try {
@@ -1580,58 +1691,137 @@ app.get('/api/users/:userId/requests', async (req, res) => {
 // 6. CALL HISTORY & LOGS API
 // ==========================================
 
-// Get call logs (optionally filtered by callerId)
-app.get('/api/call-logs', (req, res) => {
-  const { callerId } = req.query;
-  let logs = [...serverCallLogs];
-  if (callerId && typeof callerId === 'string') {
-    logs = logs.filter((l) => l.callerId === callerId);
+// Get call logs (optionally filtered by caller or worker identifiers; merged with Cloud Firestore)
+app.get('/api/call-logs', async (req, res) => {
+  const userId = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
+  const callerId = typeof req.query.callerId === 'string' ? req.query.callerId.trim() : '';
+  const email = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+  const callerEmail = typeof req.query.callerEmail === 'string' ? req.query.callerEmail.trim().toLowerCase() : '';
+  const workerEmail = typeof req.query.workerEmail === 'string' ? req.query.workerEmail.trim().toLowerCase() : '';
+  const phone10 = normalizePhone10(typeof req.query.phone === 'string' ? req.query.phone : '');
+  const workerId = typeof req.query.workerId === 'string' ? req.query.workerId.trim() : '';
+  const workerCode = typeof req.query.workerCode === 'string' ? req.query.workerCode.trim() : '';
+  const workerUserId = typeof req.query.workerUserId === 'string' ? req.query.workerUserId.trim() : '';
+  const workerPhone10 = normalizePhone10(typeof req.query.workerPhone === 'string' ? req.query.workerPhone : '');
+
+  const hasFilter = Boolean(
+    userId || callerId || email || callerEmail || workerEmail || phone10 || workerId || workerCode || workerUserId || workerPhone10
+  );
+
+  const cloudLogs = hasFilter
+    ? await fetchUserCallLogsFromCloud({
+        userId: userId || callerId || workerUserId || undefined,
+        email: email || callerEmail || workerEmail || undefined,
+        phone: phone10 || undefined,
+        workerDocId: workerId || undefined,
+        workerCode: workerCode || undefined,
+        workerPhone: workerPhone10 || phone10 || undefined
+      }).catch(() => [])
+    : [];
+
+  const merged = new Map<string, CallLogRecord>();
+  [...cloudLogs, ...serverCallLogs].forEach((log) => {
+    if (log && log.id) merged.set(log.id, log);
+  });
+
+  let logs = Array.from(merged.values());
+  if (hasFilter) {
+    logs = logs.filter((l) => {
+      const lWorkerPhone10 = normalizePhone10(l.workerPhoneNormalized || l.workerPhone);
+      const lCallerPhone10 = normalizePhone10(l.callerPhoneNormalized || l.callerPhone);
+      const lCallerEmail = (l.callerEmail || '').trim().toLowerCase();
+      const lWorkerEmail = (l.workerEmail || '').trim().toLowerCase();
+
+      if (callerId && l.callerId === callerId) return true;
+      if (userId && (l.callerId === userId || l.workerUserId === userId || l.workerId === userId)) return true;
+      if (workerUserId && (l.workerUserId === workerUserId || l.workerId === workerUserId)) return true;
+      if (workerId && (l.workerId === workerId || l.workerCode === workerId)) return true;
+      if (workerCode && (l.workerCode === workerCode || l.workerId === workerCode)) return true;
+      if (email && ((lCallerEmail && lCallerEmail === email) || (lWorkerEmail && lWorkerEmail === email))) return true;
+      if (callerEmail && lCallerEmail && lCallerEmail === callerEmail) return true;
+      if (workerEmail && lWorkerEmail && lWorkerEmail === workerEmail) return true;
+      if (isGenuinePhone10(phone10) && (lWorkerPhone10 === phone10 || lCallerPhone10 === phone10)) return true;
+      if (isGenuinePhone10(workerPhone10) && lWorkerPhone10 === workerPhone10) return true;
+      return false;
+    });
   }
-  logs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-  res.json(logs);
+  logs.sort((a, b) => new Date(b.createdAt || b.timestamp).getTime() - new Date(a.createdAt || a.timestamp).getTime());
+  res.json(logs.slice(0, 50));
 });
 
-// Record a new call log
+// Record a new call log (shared across Caller & Worker)
 app.post('/api/call-logs', async (req, res) => {
   const {
+    id: clientId,
     workerId,
+    workerUserId,
+    workerCode,
+    workerEmail,
     workerName,
     workerCategory,
     workerPhone,
+    workerPhoneNormalized,
     workerPhoto,
     workerCity,
     workerRating,
     type,
+    callType,
+    status,
     callerId,
     callerName,
-    location
+    callerEmail,
+    callerPhone,
+    callerPhoneNormalized,
+    location,
+    locationText,
+    createdAt,
+    timestamp
   } = req.body;
 
   if (!workerName || !workerPhone) {
     return res.status(400).json({ error: 'Worker name and phone are required for call log' });
   }
 
+  const resolvedTs =
+    (typeof createdAt === 'string' && createdAt.trim()) ||
+    (typeof timestamp === 'string' && timestamp.trim()) ||
+    new Date().toISOString();
+  const resolvedId =
+    (typeof clientId === 'string' && clientId.trim()) ||
+    `call_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const resolvedWorkerPhone10 = normalizePhone10(workerPhoneNormalized || workerPhone);
+  const resolvedCallerPhone10 = normalizePhone10(callerPhoneNormalized || callerPhone);
+  const resolvedLocation = (typeof locationText === 'string' ? locationText : typeof location === 'string' ? location : '').trim();
+
   const newLog: CallLogRecord = {
-    id: `call_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-    workerId: workerId || `w_${Date.now()}`,
+    id: resolvedId,
+    workerId: workerId || `w_${resolvedWorkerPhone10 || Date.now()}`,
+    workerUserId: typeof workerUserId === 'string' ? workerUserId : undefined,
+    workerCode: typeof workerCode === 'string' ? workerCode : undefined,
+    workerEmail: typeof workerEmail === 'string' && workerEmail.trim() ? workerEmail.trim().toLowerCase() : undefined,
     workerName: workerName.trim(),
     workerCategory: workerCategory || 'Artisan',
     workerPhone: workerPhone.trim(),
+    workerPhoneNormalized: resolvedWorkerPhone10 || undefined,
     workerPhoto: workerPhoto || undefined,
     workerCity: workerCity || undefined,
     workerRating: typeof workerRating === 'number' ? workerRating : undefined,
-    timestamp: new Date().toISOString(),
-    type: type || 'phone',
+    timestamp: resolvedTs,
+    createdAt: resolvedTs,
+    type: type || callType || 'phone',
+    callType: callType || type || 'phone',
+    status: status || ((type || callType) === 'whatsapp' ? 'whatsapp_inquiry' : 'outgoing_call'),
     callerId: callerId || undefined,
     callerName: callerName || undefined,
-    location: location || undefined
+    callerEmail: typeof callerEmail === 'string' && callerEmail.trim() ? callerEmail.trim().toLowerCase() : undefined,
+    callerPhone: typeof callerPhone === 'string' ? callerPhone.trim() : undefined,
+    callerPhoneNormalized: resolvedCallerPhone10 || undefined,
+    location: resolvedLocation || undefined,
+    locationText: resolvedLocation || undefined
   };
 
-  // Add to in-memory store
-  serverCallLogs.unshift(newLog);
-  if (serverCallLogs.length > 100) {
-    serverCallLogs = serverCallLogs.slice(0, 100);
-  }
+  // Deduplicate by id in in-memory store
+  serverCallLogs = [newLog, ...serverCallLogs.filter((l) => l.id !== newLog.id)].slice(0, 100);
 
   // Sync to Cloud Firestore asynchronously
   saveCallLogToCloud(newLog).catch(() => {});

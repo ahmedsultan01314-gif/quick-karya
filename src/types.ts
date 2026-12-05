@@ -96,6 +96,8 @@ export interface WorkerProfile {
   workPhotos?: string[];
   fcmToken?: string;
   pushToken?: string;
+  userId?: string;
+  email?: string;
 }
 
 export interface UserLocation {
@@ -184,25 +186,37 @@ export interface OnboardingForm {
 export interface CallLogRecord {
   id: string;
   workerId: string;
+  workerUserId?: string;
+  workerCode?: string;
+  workerEmail?: string;
   workerName: string;
   workerCategory: string;
   workerPhone: string;
+  workerPhoneNormalized?: string;
   workerPhoto?: string;
   workerCity?: string;
   workerRating?: number;
   timestamp: string; // ISO string
+  createdAt?: string;
   type?: 'phone' | 'whatsapp' | 'sos';
   callType?: 'phone' | 'whatsapp' | 'sos';
+  status?: 'outgoing_call' | 'incoming_call' | 'whatsapp_inquiry' | 'call_logged';
   callerId?: string;
   callerName?: string;
+  callerEmail?: string;
   callerPhone?: string;
+  callerPhoneNormalized?: string;
   location?: string;
+  locationText?: string;
   notes?: string;
 }
 
 export interface WorkerNotification {
   id: string;
   workerId: string;
+  workerUserId?: string;
+  workerCode?: string;
+  workerEmail?: string;
   workerPhone: string;
   workerPhoneNormalized: string;
   workerName: string;
@@ -210,6 +224,7 @@ export interface WorkerNotification {
   customerId?: string;
   customerName: string;
   customerPhone?: string;
+  callerEmail?: string;
   actionType: 'call' | 'whatsapp' | 'gps_share' | 'sos';
   title: string;
   message: string;

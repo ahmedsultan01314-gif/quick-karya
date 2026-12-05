@@ -34,6 +34,8 @@ import {
   isMockOrTestProfile,
   isPurgedAccountProfile,
   normalizePhone10,
+  findMatchingWorkerForUser,
+  saveWorkerToCloud,
   subscribeWorkerNotificationsFromCloud
 } from './firebase';
 import {
@@ -229,24 +231,46 @@ export default function App() {
     };
   }, [fetchWorkers]);
 
+  const backfilledWorkerIdentityRef = useRef<string | null>(null);
+
+  // Backfill userId & email on legacy worker profiles owned by the signed-in user
+  useEffect(() => {
+    if (!currentUser || workers.length === 0) return;
+    const matched = findMatchingWorkerForUser(workers, currentUser);
+    if (!matched) return;
+    const needsUserId = Boolean(currentUser.id && !matched.userId);
+    const cleanEmail = (currentUser.email || '').trim().toLowerCase();
+    const needsEmail = Boolean(cleanEmail && !matched.email);
+    if ((needsUserId || needsEmail) && backfilledWorkerIdentityRef.current !== matched.id) {
+      backfilledWorkerIdentityRef.current = matched.id;
+      saveWorkerToCloud({
+        ...matched,
+        userId: matched.userId || currentUser.id,
+        email: matched.email || cleanEmail || undefined
+      }).catch(() => {});
+    }
+  }, [currentUser, workers]);
+
   // Real-time incoming work inquiry notification toast/browser alert for active worker (no Profile history)
   useEffect(() => {
     if (!currentUser) return;
     const cleanUserPhone = normalizePhone10(currentUser.phone);
-    const matchedWorker = workers.find(
-      (w) =>
-        (currentUser.workerId && w.workerId === currentUser.workerId) ||
-        (currentUser.id && (w.id === currentUser.id || (w as any).userId === currentUser.id)) ||
-        (cleanUserPhone && normalizePhone10(w.phone) === cleanUserPhone)
-    );
+    const matchedWorker = findMatchingWorkerForUser(workers, currentUser);
     const targetPhone = matchedWorker?.phone || cleanUserPhone;
     const candidateWorkerIds = [
       matchedWorker?.id,
       matchedWorker?.workerId,
       currentUser.workerId
     ].filter((v): v is string => typeof v === 'string' && v.trim().length >= 2);
+    const extraMatch = {
+      workerUserId: matchedWorker?.userId || currentUser.id,
+      workerEmail: matchedWorker?.email || currentUser.email,
+      workerCode: matchedWorker?.workerId || currentUser.workerId
+    };
 
-    if (!targetPhone && candidateWorkerIds.length === 0) return;
+    if (!targetPhone && candidateWorkerIds.length === 0 && !extraMatch.workerUserId && !extraMatch.workerEmail && !extraMatch.workerCode) {
+      return;
+    }
 
     const listenerWindowStartMs = Date.now() - 120_000;
     const unsubscribeNotifs = subscribeWorkerNotificationsFromCloud(
@@ -266,7 +290,8 @@ export default function App() {
           seenWorkerNotifIdsRef.current.add(notif.id);
           triggerIncomingWorkerLocalNotification(notif).catch(() => {});
         }
-      }
+      },
+      extraMatch
     );
 
     return () => {
@@ -372,16 +397,10 @@ export default function App() {
     fetchWorkers();
   };
 
-  const cleanCurrentUserPhone = normalizePhone10(currentUser?.phone);
-  const activeWorkerProfile = currentUser
-    ? workers.find(
-        (w) =>
-          w.id === currentUser.id ||
-          (w as any).userId === currentUser.id ||
-          (currentUser.workerId && w.workerId === currentUser.workerId) ||
-          (cleanCurrentUserPhone && normalizePhone10(w.phone) === cleanCurrentUserPhone)
-      ) || null
-    : null;
+  const activeWorkerProfile = useMemo(
+    () => (currentUser ? findMatchingWorkerForUser(workers, currentUser) : null),
+    [workers, currentUser]
+  );
 
   const activeDetailWorker = detailWorker
     ? workers.find((w) => w.id === detailWorker.id) || detailWorker
@@ -488,6 +507,8 @@ export default function App() {
               onRefreshDirectory={fetchWorkers}
               hasActiveWorkerProfile={Boolean(activeWorkerProfile)}
               activeWorkerId={activeWorkerProfile?.workerId}
+              activeWorkerProfile={activeWorkerProfile}
+              workers={workers}
             />
           )}
         </main>

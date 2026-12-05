@@ -105,13 +105,14 @@ service cloud.firestore {
           'hourlyRate', 'rate', 'phone', 'phoneNormalized', 'city', 'state', 'pincode',
           'latitude', 'longitude', 'verified', 'isVerified', 'available', 'completedJobs',
           'languages', 'skills', 'photo', 'avatar', 'avatarUrl', 'photoUrl', 'workPhotos', 'vehicleType',
-          'fcmToken', 'pushToken', 'userId', 'emergencyAvailable', 'createdAt', 'updatedAt'
+          'fcmToken', 'pushToken', 'userId', 'email', 'emergencyAvailable', 'createdAt', 'updatedAt'
         ])
         && data.id == workerId
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && !isMockText(data.name)
         && (!('workerId' in data) || (data.workerId is string && data.workerId.size() <= 32 && !isMockId(data.workerId) && !isPurgedAccountId(data.workerId)))
         && (!('userId' in data) || (data.userId is string && !isPurgedAccountId(data.userId)))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160 && !isMockEmail(data.email)))
         && data.category is string && data.category.size() >= 2 && data.category.size() <= 64
         && data.experience is number && data.experience >= 0 && data.experience <= 70
         && data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 20
@@ -238,14 +239,29 @@ service cloud.firestore {
     function isValidCallLog(logId, data) {
       return data.keys().hasAll(['id', 'workerId', 'workerName', 'workerPhone', 'timestamp'])
         && data.keys().hasOnly([
-          'id', 'workerId', 'workerName', 'workerCategory', 'workerPhone', 'workerPhoto',
-          'workerCity', 'workerRating', 'timestamp', 'type', 'callType', 'callerId',
-          'callerName', 'callerPhone', 'location', 'notes'
+          'id', 'workerId', 'workerUserId', 'workerCode', 'workerEmail',
+          'workerName', 'workerCategory', 'workerPhone', 'workerPhoneNormalized',
+          'workerPhoto', 'workerCity', 'workerRating', 'timestamp', 'createdAt',
+          'type', 'callType', 'status', 'callerId', 'callerName', 'callerEmail',
+          'callerPhone', 'callerPhoneNormalized', 'location', 'locationText', 'notes'
         ])
         && data.id == logId
         && data.workerId is string && data.workerId.size() <= 128 && !isMockId(data.workerId)
         && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 100 && !isMockText(data.workerName)
-        && data.workerPhone is string && data.workerPhone.size() >= 3 && data.workerPhone.size() <= 24;
+        && data.workerPhone is string && data.workerPhone.size() >= 3 && data.workerPhone.size() <= 24
+        && (!('workerUserId' in data) || (data.workerUserId is string && data.workerUserId.size() <= 128 && !isPurgedAccountId(data.workerUserId)))
+        && (!('workerCode' in data) || (data.workerCode is string && data.workerCode.size() <= 32))
+        && (!('workerEmail' in data) || (data.workerEmail is string && data.workerEmail.size() <= 160))
+        && (!('workerPhoneNormalized' in data) || (data.workerPhoneNormalized is string && data.workerPhoneNormalized.size() <= 16))
+        && (!('callerId' in data) || (data.callerId is string && data.callerId.size() <= 128))
+        && (!('callerName' in data) || (data.callerName is string && data.callerName.size() <= 100))
+        && (!('callerEmail' in data) || (data.callerEmail is string && data.callerEmail.size() <= 160))
+        && (!('callerPhone' in data) || (data.callerPhone is string && data.callerPhone.size() <= 24))
+        && (!('callerPhoneNormalized' in data) || (data.callerPhoneNormalized is string && data.callerPhoneNormalized.size() <= 16))
+        && (!('location' in data) || (data.location is string && data.location.size() <= 256))
+        && (!('locationText' in data) || (data.locationText is string && data.locationText.size() <= 256))
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64))
+        && (!('status' in data) || (data.status in ['outgoing_call', 'incoming_call', 'whatsapp_inquiry', 'call_logged']));
     }
 
     function isValidWorkerNotification(notificationId, data) {
@@ -255,16 +271,21 @@ service cloud.firestore {
           'customerName', 'actionType', 'title', 'message', 'read', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'id', 'workerId', 'workerPhone', 'workerPhoneNormalized', 'workerName',
-          'workerCategory', 'customerId', 'customerName', 'customerPhone',
+          'id', 'workerId', 'workerUserId', 'workerCode', 'workerEmail',
+          'workerPhone', 'workerPhoneNormalized', 'workerName',
+          'workerCategory', 'customerId', 'customerName', 'customerPhone', 'callerEmail',
           'actionType', 'title', 'message', 'location', 'read', 'createdAt'
         ])
         && data.id == notificationId
         && data.workerId is string && data.workerId.size() >= 2 && data.workerId.size() <= 128 && !isMockId(data.workerId)
+        && (!('workerUserId' in data) || (data.workerUserId is string && data.workerUserId.size() <= 128))
+        && (!('workerCode' in data) || (data.workerCode is string && data.workerCode.size() <= 32))
+        && (!('workerEmail' in data) || (data.workerEmail is string && data.workerEmail.size() <= 160))
         && data.workerPhone is string && data.workerPhone.size() >= 10 && data.workerPhone.size() <= 24
         && isValidPhone10(data.workerPhoneNormalized)
         && data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 100 && !isMockText(data.workerName)
         && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 && !isMockText(data.customerName)
+        && (!('callerEmail' in data) || (data.callerEmail is string && data.callerEmail.size() <= 160))
         && data.actionType in ['call', 'whatsapp', 'gps_share', 'sos']
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
         && data.message is string && data.message.size() >= 2 && data.message.size() <= 500

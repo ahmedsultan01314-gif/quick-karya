@@ -1695,6 +1695,12 @@ export async function saveWorkerToCloud(worker: WorkerProfile): Promise<void> {
   if (worker.fcmToken) cleanData.fcmToken = worker.fcmToken;
   if (worker.pushToken) cleanData.pushToken = worker.pushToken;
   if ((worker as any).userId) cleanData.userId = (worker as any).userId;
+  if (typeof (worker as any).email === 'string' && (worker as any).email.trim()) {
+    const cleanEmail = (worker as any).email.trim().toLowerCase().slice(0, 160);
+    if (!isMockOrTestProfile({ email: cleanEmail })) {
+      cleanData.email = cleanEmail;
+    }
+  }
 
   try {
     await runTransaction(db, async (tx) => {
@@ -1850,7 +1856,32 @@ export function subscribeWorkersFromCloud(
 }
 
 /**
- * Call Logs Cloud Operations
+ * Reliable multi-key worker profile matching using userId/authUid, workerId, email, or normalized phone.
+ */
+export function findMatchingWorkerForUser(
+  workers: WorkerProfile[],
+  user: Partial<AppUser> | null | undefined,
+  fallbackPhone?: string
+): WorkerProfile | null {
+  if (!user && !fallbackPhone) return null;
+  const cleanUserPhone = normalizePhone10(user?.phone || fallbackPhone);
+  const cleanUserEmail = (user?.email || '').trim().toLowerCase();
+  const cleanUserId = (user?.id || '').trim();
+  const cleanWorkerId = (user?.workerId || '').trim();
+
+  return (
+    workers.find((w) => {
+      if (cleanWorkerId && w.workerId && w.workerId === cleanWorkerId) return true;
+      if (cleanUserId && (w.id === cleanUserId || w.userId === cleanUserId)) return true;
+      if (cleanUserEmail && w.email && w.email.trim().toLowerCase() === cleanUserEmail) return true;
+      if (cleanUserPhone && normalizePhone10(w.phone) === cleanUserPhone) return true;
+      return false;
+    }) || null
+  );
+}
+
+/**
+ * Call Logs Cloud Operations (Shared across Caller & Worker)
  */
 export async function saveCallLogToCloud(callLog: CallLogRecord): Promise<void> {
   if (!db) return;
@@ -1864,8 +1895,30 @@ export async function saveCallLogToCloud(callLog: CallLogRecord): Promise<void> 
     return;
   }
   try {
-    const logRef = doc(db, CALL_LOGS_COLLECTION, callLog.id);
-    await setDoc(logRef, stripUndefined(callLog));
+    const workerPhone10 = normalizePhone10(callLog.workerPhoneNormalized || callLog.workerPhone);
+    const callerPhone10 = normalizePhone10(callLog.callerPhoneNormalized || callLog.callerPhone);
+    const rawCallerEmail = (callLog.callerEmail || '').trim().toLowerCase();
+    const rawWorkerEmail = (callLog.workerEmail || '').trim().toLowerCase();
+    const locVal = (callLog.locationText || callLog.location || '').trim().slice(0, 256);
+    const ts = callLog.createdAt || callLog.timestamp || new Date().toISOString();
+
+    const cleanLog: CallLogRecord = {
+      ...callLog,
+      workerPhoneNormalized: workerPhone10 || undefined,
+      callerPhoneNormalized: callerPhone10 || undefined,
+      callerEmail: rawCallerEmail ? rawCallerEmail.slice(0, 160) : undefined,
+      workerEmail: rawWorkerEmail ? rawWorkerEmail.slice(0, 160) : undefined,
+      workerUserId: callLog.workerUserId ? callLog.workerUserId.slice(0, 128) : undefined,
+      workerCode: callLog.workerCode ? callLog.workerCode.slice(0, 32) : undefined,
+      location: locVal || undefined,
+      locationText: locVal || undefined,
+      timestamp: ts,
+      createdAt: ts,
+      status: callLog.status || (callLog.type === 'whatsapp' ? 'whatsapp_inquiry' : 'outgoing_call')
+    };
+
+    const logRef = doc(db, CALL_LOGS_COLLECTION, cleanLog.id);
+    await setDoc(logRef, stripUndefined(cleanLog));
   } catch (err) {
     if (isPermissionDeniedError(err)) {
       handleFirestoreError(err, OperationType.WRITE, `${CALL_LOGS_COLLECTION}/${callLog.id}`);
@@ -1884,6 +1937,147 @@ export async function deleteCallLogFromCloud(callLogId: string): Promise<void> {
       handleFirestoreError(err, OperationType.DELETE, `${CALL_LOGS_COLLECTION}/${callLogId}`);
     }
     console.warn('Could not delete call log from Cloud Firestore:', err);
+  }
+}
+
+export interface SharedCallLogQueryParams {
+  userId?: string;
+  email?: string;
+  phone?: string;
+  workerDocId?: string;
+  workerCode?: string;
+  workerPhone?: string;
+}
+
+function buildCallLogQueries(logsRef: ReturnType<typeof collection>, params: SharedCallLogQueryParams) {
+  const queries: Array<{ key: string; q: ReturnType<typeof query> }> = [];
+  const cleanUserId = (params.userId || '').trim();
+  const cleanEmail = (params.email || '').trim().toLowerCase();
+  const userPhone10 = normalizePhone10(params.phone);
+  const workerPhone10 = normalizePhone10(params.workerPhone || params.phone);
+  const cleanWorkerDocId = (params.workerDocId || '').trim();
+  const cleanWorkerCode = (params.workerCode || '').trim();
+
+  if (cleanUserId && !isPurgedAccountProfile({ id: cleanUserId })) {
+    queries.push({ key: `callerId:${cleanUserId}`, q: query(logsRef, where('callerId', '==', cleanUserId), limit(25)) });
+    queries.push({ key: `workerUserId:${cleanUserId}`, q: query(logsRef, where('workerUserId', '==', cleanUserId), limit(25)) });
+  }
+  if (cleanEmail && !isMockOrTestProfile({ email: cleanEmail })) {
+    queries.push({ key: `callerEmail:${cleanEmail}`, q: query(logsRef, where('callerEmail', '==', cleanEmail), limit(25)) });
+    queries.push({ key: `workerEmail:${cleanEmail}`, q: query(logsRef, where('workerEmail', '==', cleanEmail), limit(25)) });
+  }
+  if (isGenuinePhone10(userPhone10)) {
+    queries.push({ key: `callerPhone:${userPhone10}`, q: query(logsRef, where('callerPhoneNormalized', '==', userPhone10), limit(25)) });
+  }
+  if (isGenuinePhone10(workerPhone10)) {
+    queries.push({ key: `workerPhone:${workerPhone10}`, q: query(logsRef, where('workerPhoneNormalized', '==', workerPhone10), limit(25)) });
+  }
+  if (cleanWorkerDocId && !isMockOrTestProfile({ id: cleanWorkerDocId })) {
+    queries.push({ key: `workerDocId:${cleanWorkerDocId}`, q: query(logsRef, where('workerId', '==', cleanWorkerDocId), limit(25)) });
+  }
+  if (cleanWorkerCode && !isMockOrTestProfile({ workerId: cleanWorkerCode })) {
+    queries.push({ key: `workerCode:${cleanWorkerCode}`, q: query(logsRef, where('workerCode', '==', cleanWorkerCode), limit(25)) });
+  }
+  return queries;
+}
+
+export async function fetchUserCallLogsFromCloud(params: SharedCallLogQueryParams): Promise<CallLogRecord[]> {
+  if (!db) return [];
+  try {
+    const logsRef = collection(db, CALL_LOGS_COLLECTION);
+    const queries = buildCallLogQueries(logsRef, params);
+    if (queries.length === 0) return [];
+
+    const snapshots = await Promise.all(queries.map((item) => getDocs(item.q).catch(() => null)));
+    const merged = new Map<string, CallLogRecord>();
+    snapshots.forEach((snap) => {
+      if (!snap) return;
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as CallLogRecord;
+        if (data && data.workerName && !isMockOrTestProfile({ id: data.workerId, name: data.workerName, phone: data.workerPhone })) {
+          merged.set(docSnap.id, { ...data, id: docSnap.id });
+        }
+      });
+    });
+
+    return Array.from(merged.values())
+      .sort((a, b) => new Date(b.createdAt || b.timestamp).getTime() - new Date(a.createdAt || a.timestamp).getTime())
+      .slice(0, 50);
+  } catch (err) {
+    console.warn('Could not fetch shared call logs from Cloud Firestore:', err);
+    return [];
+  }
+}
+
+export function subscribeUserCallLogsFromCloud(
+  params: SharedCallLogQueryParams,
+  onUpdate: (logs: CallLogRecord[]) => void
+) {
+  if (!db) {
+    onUpdate([]);
+    return () => {};
+  }
+  try {
+    const logsRef = collection(db, CALL_LOGS_COLLECTION);
+    const queries = buildCallLogQueries(logsRef, params);
+    if (queries.length === 0) {
+      onUpdate([]);
+      return () => {};
+    }
+
+    const buckets = new Map<string, Map<string, CallLogRecord>>();
+    const unsubscribers: Array<() => void> = [];
+
+    const emitMerged = () => {
+      const merged = new Map<string, CallLogRecord>();
+      buckets.forEach((bucketMap) => {
+        bucketMap.forEach((item, id) => {
+          merged.set(id, item);
+        });
+      });
+      const list = Array.from(merged.values())
+        .sort((a, b) => new Date(b.createdAt || b.timestamp).getTime() - new Date(a.createdAt || a.timestamp).getTime())
+        .slice(0, 50);
+      onUpdate(list);
+    };
+
+    for (const item of queries) {
+      const unsub = onSnapshot(
+        item.q,
+        (snapshot) => {
+          const nextBucket = new Map<string, CallLogRecord>();
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data() as CallLogRecord;
+            if (
+              data &&
+              data.workerName &&
+              !isMockOrTestProfile({ id: data.workerId, name: data.workerName, phone: data.workerPhone })
+            ) {
+              nextBucket.set(docSnap.id, { ...data, id: docSnap.id });
+            }
+          });
+          buckets.set(item.key, nextBucket);
+          emitMerged();
+        },
+        (err) => {
+          console.warn(`Shared call logs subscription error (${item.key}):`, err);
+        }
+      );
+      unsubscribers.push(unsub);
+    }
+
+    return () => {
+      unsubscribers.forEach((u) => {
+        try {
+          u();
+        } catch {
+          // ignore cleanup error
+        }
+      });
+    };
+  } catch (err) {
+    console.warn('Shared call logs listener init error:', err);
+    return () => {};
   }
 }
 
@@ -2438,6 +2632,9 @@ export async function saveWorkerNotificationToCloud(notif: WorkerNotification): 
     const cleanPayload: WorkerNotification = {
       id: safeId,
       workerId: safeWorkerId,
+      workerUserId: notif.workerUserId ? notif.workerUserId.slice(0, 128) : undefined,
+      workerCode: notif.workerCode ? notif.workerCode.slice(0, 32) : undefined,
+      workerEmail: notif.workerEmail ? notif.workerEmail.trim().toLowerCase().slice(0, 160) : undefined,
       workerPhone: safeWorkerPhone,
       workerPhoneNormalized: phone10,
       workerName: rawWorkerName,
@@ -2445,6 +2642,7 @@ export async function saveWorkerNotificationToCloud(notif: WorkerNotification): 
       customerId: notif.customerId ? notif.customerId.slice(0, 128) : undefined,
       customerName: safeCustomerName,
       customerPhone: notif.customerPhone ? notif.customerPhone.slice(0, 24) : undefined,
+      callerEmail: notif.callerEmail ? notif.callerEmail.trim().toLowerCase().slice(0, 160) : undefined,
       actionType: notif.actionType,
       title: notif.title.slice(0, 140),
       message: notif.message.slice(0, 500),
@@ -2462,10 +2660,17 @@ export async function saveWorkerNotificationToCloud(notif: WorkerNotification): 
   }
 }
 
+export interface WorkerNotificationExtraMatch {
+  workerUserId?: string;
+  workerEmail?: string;
+  workerCode?: string;
+}
+
 export function subscribeWorkerNotificationsFromCloud(
   workerPhone: string | undefined,
   workerIdOrIds: string | string[] | undefined,
-  onUpdate: (notifications: WorkerNotification[]) => void
+  onUpdate: (notifications: WorkerNotification[]) => void,
+  extraMatch?: WorkerNotificationExtraMatch
 ) {
   const phone10 = normalizePhone10(workerPhone);
   const rawIds = Array.isArray(workerIdOrIds)
@@ -2482,7 +2687,18 @@ export function subscribeWorkerNotificationsFromCloud(
     )
   ).slice(0, 3);
 
-  if (!db || (!isGenuinePhone10(phone10) && candidateIds.length === 0)) {
+  const cleanWorkerUserId = (extraMatch?.workerUserId || '').trim();
+  const cleanWorkerEmail = (extraMatch?.workerEmail || '').trim().toLowerCase();
+  const cleanWorkerCode = (extraMatch?.workerCode || '').trim();
+
+  if (
+    !db ||
+    (!isGenuinePhone10(phone10) &&
+      candidateIds.length === 0 &&
+      !cleanWorkerUserId &&
+      !cleanWorkerEmail &&
+      !cleanWorkerCode)
+  ) {
     onUpdate([]);
     return () => {};
   }
@@ -2502,7 +2718,7 @@ export function subscribeWorkerNotificationsFromCloud(
       const list = Array.from(merged.values()).sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
-      onUpdate(list.slice(0, 20));
+      onUpdate(list.slice(0, 25));
     };
 
     const attachBucket = (key: string, q: ReturnType<typeof query>) => {
@@ -2532,6 +2748,15 @@ export function subscribeWorkerNotificationsFromCloud(
     for (const wid of candidateIds) {
       attachBucket(`id:${wid}`, query(notifRef, where('workerId', '==', wid), limit(15)));
     }
+    if (cleanWorkerUserId && !isPurgedAccountProfile({ id: cleanWorkerUserId })) {
+      attachBucket(`uid:${cleanWorkerUserId}`, query(notifRef, where('workerUserId', '==', cleanWorkerUserId), limit(15)));
+    }
+    if (cleanWorkerEmail && !isMockOrTestProfile({ email: cleanWorkerEmail })) {
+      attachBucket(`email:${cleanWorkerEmail}`, query(notifRef, where('workerEmail', '==', cleanWorkerEmail), limit(15)));
+    }
+    if (cleanWorkerCode && !isMockOrTestProfile({ workerId: cleanWorkerCode })) {
+      attachBucket(`code:${cleanWorkerCode}`, query(notifRef, where('workerCode', '==', cleanWorkerCode), limit(15)));
+    }
 
     return () => {
       unsubscribers.forEach((u) => {
@@ -2545,6 +2770,58 @@ export function subscribeWorkerNotificationsFromCloud(
   } catch (err) {
     console.warn('Worker notifications listener init error:', err);
     return () => {};
+  }
+}
+
+export async function fetchWorkerNotificationsFromCloud(params: {
+  phone?: string;
+  workerIds?: string[];
+  workerUserId?: string;
+  workerEmail?: string;
+  workerCode?: string;
+}): Promise<WorkerNotification[]> {
+  if (!db) return [];
+  try {
+    const notifRef = collection(db, WORKER_NOTIFICATIONS_COLLECTION);
+    const queries: Array<ReturnType<typeof query>> = [];
+    const phone10 = normalizePhone10(params.phone);
+    if (isGenuinePhone10(phone10)) {
+      queries.push(query(notifRef, where('workerPhoneNormalized', '==', phone10), limit(15)));
+    }
+    const ids = Array.from(
+      new Set((params.workerIds || []).map((v) => v.trim()).filter((v) => v.length >= 2))
+    ).slice(0, 3);
+    for (const id of ids) {
+      queries.push(query(notifRef, where('workerId', '==', id), limit(15)));
+    }
+    if (params.workerUserId?.trim()) {
+      queries.push(query(notifRef, where('workerUserId', '==', params.workerUserId.trim()), limit(15)));
+    }
+    if (params.workerEmail?.trim()) {
+      queries.push(query(notifRef, where('workerEmail', '==', params.workerEmail.trim().toLowerCase()), limit(15)));
+    }
+    if (params.workerCode?.trim()) {
+      queries.push(query(notifRef, where('workerCode', '==', params.workerCode.trim()), limit(15)));
+    }
+    if (queries.length === 0) return [];
+
+    const snaps = await Promise.all(queries.map((q) => getDocs(q).catch(() => null)));
+    const merged = new Map<string, WorkerNotification>();
+    snaps.forEach((s) => {
+      if (!s) return;
+      s.forEach((docSnap) => {
+        const data = docSnap.data() as WorkerNotification;
+        if (data && data.title && data.message) {
+          merged.set(docSnap.id, { ...data, id: docSnap.id });
+        }
+      });
+    });
+    return Array.from(merged.values())
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 25);
+  } catch (err) {
+    console.warn('Could not fetch worker notifications from Cloud Firestore:', err);
+    return [];
   }
 }
 

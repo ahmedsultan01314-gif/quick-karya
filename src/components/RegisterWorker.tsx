@@ -309,12 +309,14 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
       // Get logged in user if available
       let currentUserId: string | undefined;
       let currentWorkerId: string | undefined;
+      let currentUserEmail: string | undefined;
       try {
         const stored = localStorage.getItem('quick_karya_user');
         if (stored) {
           const parsed = JSON.parse(stored);
           currentUserId = parsed?.id;
           currentWorkerId = parsed?.workerId;
+          currentUserEmail = typeof parsed?.email === 'string' ? parsed.email.trim().toLowerCase() : undefined;
         }
       } catch {}
 
@@ -342,6 +344,7 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
         pushToken: existingWorker?.pushToken,
         fcmToken: existingWorker?.fcmToken,
         userId: currentUserId,
+        email: existingWorker?.email || currentUserEmail,
         workerId: existingWorker?.workerId || currentWorkerId
       };
 

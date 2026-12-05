@@ -1,6 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
-import { Platform } from 'react-native';
+import { Platform, Vibration } from 'react-native';
 import { getApiCandidateUrls } from '../config';
 import { saveWorkerNotificationToCloud, normalizePhone10 } from '../firebase';
 import type { WorkerNotification } from '../types';
@@ -135,12 +135,41 @@ export async function registerForWorkerPushTokenAsync(): Promise<string | null> 
   }
 }
 
+export async function getWebNotificationPermission(): Promise<'granted' | 'denied' | 'default' | 'unsupported'> {
+  try {
+    const { status } = await Notifications.getPermissionsAsync();
+    if (status === 'granted') return 'granted';
+    if (status === 'denied') return 'denied';
+    return 'default';
+  } catch {
+    return 'unsupported';
+  }
+}
+
+export async function requestWebNotificationPermission(): Promise<'granted' | 'denied' | 'default' | 'unsupported'> {
+  try {
+    const { status } = await Notifications.requestPermissionsAsync();
+    if (status === 'granted') return 'granted';
+    if (status === 'denied') return 'denied';
+    return 'default';
+  } catch {
+    return 'unsupported';
+  }
+}
+
 export async function triggerIncomingWorkerLocalNotification(notif: WorkerNotification): Promise<void> {
   if (notif.id && hasNotificationIdBeenDelivered(notif.id)) {
     return;
   }
   markNotificationIdDelivered(notif.id);
   dispatchInAppBanner(notif.title, notif.message, 'call');
+  try {
+    if (Platform.OS === 'android') {
+      Vibration.vibrate([0, 250, 150, 250]);
+    }
+  } catch {
+    // ignore vibration errors
+  }
   try {
     await Notifications.scheduleNotificationAsync({
       content: {
@@ -205,8 +234,11 @@ export async function triggerCallWorkerNotification(
   actionType: 'call' | 'gps_share' = 'call',
   extra?: {
     workerId?: string;
+    workerCode?: string;
+    workerEmail?: string;
     userId?: string;
     customerId?: string;
+    callerEmail?: string;
     location?: string;
     pushToken?: string;
   }
@@ -236,6 +268,9 @@ export async function triggerCallWorkerNotification(
     saveWorkerNotificationToCloud({
       id: notificationId,
       workerId: extra?.workerId || `w_${cleanWorkerPhone10}`,
+      workerUserId: extra?.userId,
+      workerCode: extra?.workerCode,
+      workerEmail: extra?.workerEmail,
       workerPhone: workerPhone || `+91${cleanWorkerPhone10}`,
       workerPhoneNormalized: cleanWorkerPhone10,
       workerName: workerName || 'Artisan',
@@ -243,6 +278,7 @@ export async function triggerCallWorkerNotification(
       customerId: extra?.customerId,
       customerName: callerName,
       customerPhone: callerPhone || undefined,
+      callerEmail: extra?.callerEmail,
       actionType,
       title: workerAlertTitle,
       message: workerAlertBody,
@@ -255,6 +291,8 @@ export async function triggerCallWorkerNotification(
   const payload = {
     notificationId,
     workerId: extra?.workerId,
+    workerCode: extra?.workerCode,
+    workerEmail: extra?.workerEmail,
     userId: extra?.userId,
     workerName,
     workerPhone,
@@ -263,6 +301,7 @@ export async function triggerCallWorkerNotification(
     customerId: extra?.customerId,
     customerName: callerName,
     customerPhone: callerPhone,
+    callerEmail: extra?.callerEmail,
     location: cleanLoc || undefined,
     actionType,
     title: workerAlertTitle,

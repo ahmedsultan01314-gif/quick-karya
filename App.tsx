@@ -48,6 +48,7 @@ import {
   UserRole,
   WorkerReview,
   CallLogRecord,
+  WorkerNotification,
   DriverSubCategory,
   DriverVehicleType
 } from './src/types';
@@ -63,6 +64,7 @@ import {
   isPurgedAccountProfile,
   deleteAccountAndAssociatedData,
   normalizePhone10,
+  findMatchingWorkerForUser,
   saveReviewToCloud,
   fetchReviewsForWorker,
   saveUserToCloud,
@@ -72,7 +74,9 @@ import {
   signInWithEmail,
   signUpWithEmail,
   sanitizeWorkPhotos,
-  subscribeWorkerNotificationsFromCloud
+  subscribeWorkerNotificationsFromCloud,
+  fetchWorkerNotificationsFromCloud,
+  markWorkerNotificationReadInCloud
 } from './src/firebase';
 import {
   configureNativeGoogleSignIn,
@@ -94,7 +98,11 @@ import {
   clearCallHistory,
   deleteCallRecord,
   subscribeCallHistoryUpdates,
-  hydrateCallHistory
+  hydrateCallHistory,
+  buildUnifiedCallHistoryForUser,
+  refreshSharedCallLogsForUser,
+  subscribeSharedCallLogsForUser,
+  CallLogViewItem
 } from './src/utils/callHistory';
 import { KNOWN_LOCATIONS, CityCoord, lookupCityCoords, formatDistance, scopeWorkersByArea } from './src/utils/geo';
 import {
@@ -412,6 +420,12 @@ function NativeApp() {
       return [];
     }
   });
+  const [sharedCloudCallLogs, setSharedCloudCallLogs] = useState<CallLogRecord[]>([]);
+  const [callHistoryFilter, setCallHistoryFilter] = useState<'all' | 'incoming' | 'outgoing'>('all');
+  const [refreshingSharedLogs, setRefreshingSharedLogs] = useState(false);
+  const [workerAlerts, setWorkerAlerts] = useState<WorkerNotification[]>([]);
+  const [nativePushPermStatus, setNativePushPermStatus] = useState<'granted' | 'denied' | 'undetermined'>('undetermined');
+  const backfilledWorkerIdentityRef = useRef<string | null>(null);
   const [isSettingsCallHistoryExpanded, setIsSettingsCallHistoryExpanded] = useState(false);
   const [lightboxPhotoUri, setLightboxPhotoUri] = useState<string | null>(null);
 
@@ -1192,21 +1206,48 @@ function NativeApp() {
 
   // Register device push token & sync to worker/user/backend for targeted work inquiry notifications
   useEffect(() => {
-    if (!currentUser) return;
     let active = true;
+    const checkPerms = async () => {
+      try {
+        const perm = await Notifications.getPermissionsAsync();
+        if (!active) return;
+        if (perm.status === 'granted') setNativePushPermStatus('granted');
+        else if (perm.status === 'denied') setNativePushPermStatus('denied');
+        else setNativePushPermStatus('undetermined');
+      } catch {}
+    };
+    checkPerms();
+
+    if (!currentUser) {
+      return () => {
+        active = false;
+      };
+    }
+
     const syncPushToken = async () => {
       try {
+        const matchedWorker = findMatchingWorkerForUser(workers, currentUser, regPhone);
+        const cleanEmail = (currentUser.email || '').trim().toLowerCase();
+        if (
+          matchedWorker &&
+          ((currentUser.id && !matchedWorker.userId) || (cleanEmail && !matchedWorker.email)) &&
+          backfilledWorkerIdentityRef.current !== matchedWorker.id
+        ) {
+          backfilledWorkerIdentityRef.current = matchedWorker.id;
+          saveWorkerToCloud({
+            ...matchedWorker,
+            userId: matchedWorker.userId || currentUser.id,
+            email: matchedWorker.email || cleanEmail || undefined
+          }).catch(() => {});
+        }
+
         const token = await registerForWorkerPushTokenAsync();
-        if (!active || !token) return;
+        if (!active) return;
+        const permAfter = await Notifications.getPermissionsAsync().catch(() => null);
+        if (permAfter?.status === 'granted') setNativePushPermStatus('granted');
+        if (!token) return;
 
         const cleanUserPhone = normalizePhone10(currentUser.phone || regPhone);
-        const matchedWorker = workers.find(
-          (w) =>
-            (currentUser.workerId && w.workerId === currentUser.workerId) ||
-            (currentUser.id && (w.id === currentUser.id || (w as any).userId === currentUser.id)) ||
-            (cleanUserPhone && normalizePhone10(w.phone) === cleanUserPhone)
-        );
-
         const regPayload = {
           phone: cleanUserPhone || undefined,
           workerId: matchedWorker?.id || currentUser.workerId,
@@ -1227,7 +1268,12 @@ function NativeApp() {
         }
 
         if (matchedWorker && matchedWorker.pushToken !== token) {
-          saveWorkerToCloud({ ...matchedWorker, pushToken: token }).catch(() => {});
+          saveWorkerToCloud({
+            ...matchedWorker,
+            pushToken: token,
+            userId: matchedWorker.userId || currentUser.id,
+            email: matchedWorker.email || cleanEmail || undefined
+          }).catch(() => {});
         }
         if (currentUser.pushToken !== token) {
           const updatedUser = { ...currentUser, pushToken: token };
@@ -1242,26 +1288,35 @@ function NativeApp() {
     return () => {
       active = false;
     };
-  }, [currentUser?.id, currentUser?.phone, currentUser?.workerId, currentUser?.pushToken, regPhone, workers.length]);
+  }, [currentUser?.id, currentUser?.phone, currentUser?.email, currentUser?.workerId, currentUser?.pushToken, regPhone, workers.length]);
 
-  // Real-time incoming work call & inquiry notification delivery to worker device tray (ephemeral; zero alert history on Profile)
+  // Real-time incoming work call & inquiry notification delivery + Settings alert inbox
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser) {
+      setWorkerAlerts([]);
+      return;
+    }
     const cleanUserPhone = normalizePhone10(currentUser.phone || regPhone);
-    const matchedWorker = workers.find(
-      (w) =>
-        (currentUser.workerId && w.workerId === currentUser.workerId) ||
-        (currentUser.id && (w.id === currentUser.id || (w as any).userId === currentUser.id)) ||
-        (cleanUserPhone && normalizePhone10(w.phone) === cleanUserPhone)
-    );
+    const matchedWorker = findMatchingWorkerForUser(workers, currentUser, regPhone);
     const targetPhone = matchedWorker?.phone || cleanUserPhone;
     const candidateWorkerIds = [
       matchedWorker?.id,
       matchedWorker?.workerId,
       currentUser.workerId
     ].filter((v): v is string => typeof v === 'string' && v.trim().length >= 2);
+    const extraMatch = {
+      workerUserId: matchedWorker?.userId || currentUser.id,
+      workerEmail: matchedWorker?.email || currentUser.email,
+      workerCode: matchedWorker?.workerId || currentUser.workerId
+    };
 
-    if (!isGenuinePhone10(targetPhone) && candidateWorkerIds.length === 0) {
+    if (
+      !isGenuinePhone10(targetPhone) &&
+      candidateWorkerIds.length === 0 &&
+      !extraMatch.workerUserId &&
+      !extraMatch.workerEmail &&
+      !extraMatch.workerCode
+    ) {
       return;
     }
 
@@ -1270,6 +1325,7 @@ function NativeApp() {
       targetPhone,
       candidateWorkerIds,
       (notifications) => {
+        setWorkerAlerts(notifications.slice(0, 15));
         for (const notif of notifications) {
           if (!notif || !notif.id || notif.read) continue;
           if (seenWorkerNotifIdsRef.current.has(notif.id) || hasNotificationIdBeenDelivered(notif.id)) {
@@ -1283,7 +1339,8 @@ function NativeApp() {
           seenWorkerNotifIdsRef.current.add(notif.id);
           triggerIncomingWorkerLocalNotification(notif).catch(() => {});
         }
-      }
+      },
+      extraMatch
     );
 
     return () => {
@@ -1293,7 +1350,96 @@ function NativeApp() {
         // ignore cleanup error
       }
     };
-  }, [currentUser?.id, currentUser?.phone, currentUser?.workerId, regPhone, workers]);
+  }, [currentUser?.id, currentUser?.phone, currentUser?.email, currentUser?.workerId, regPhone, workers]);
+
+  // Real-time shared caller & worker Call History subscription + refresh when Settings tab opens
+  const matchedWorkerForSharedLogs = useMemo(
+    () => (currentUser ? findMatchingWorkerForUser(workers, currentUser, regPhone) : null),
+    [workers, currentUser, regPhone]
+  );
+
+  const syncSharedLogsAndAlerts = useCallback(async () => {
+    if (!currentUser && !matchedWorkerForSharedLogs) return;
+    setRefreshingSharedLogs(true);
+    try {
+      const logs = await refreshSharedCallLogsForUser(currentUser, matchedWorkerForSharedLogs);
+      setSharedCloudCallLogs(logs);
+
+      const targetPhone = matchedWorkerForSharedLogs?.phone || currentUser?.phone || regPhone;
+      const workerIds = [
+        matchedWorkerForSharedLogs?.id,
+        matchedWorkerForSharedLogs?.workerId,
+        currentUser?.workerId
+      ].filter((v): v is string => typeof v === 'string' && v.trim().length >= 2);
+      const workerUserId = matchedWorkerForSharedLogs?.userId || currentUser?.id;
+      const workerEmail = matchedWorkerForSharedLogs?.email || currentUser?.email;
+      const workerCode = matchedWorkerForSharedLogs?.workerId || currentUser?.workerId;
+
+      const [cloudAlerts, apiAlerts] = await Promise.all([
+        fetchWorkerNotificationsFromCloud({
+          phone: targetPhone,
+          workerIds,
+          workerUserId,
+          workerEmail,
+          workerCode
+        }).catch(() => []),
+        (async () => {
+          const qs = new URLSearchParams();
+          if (matchedWorkerForSharedLogs?.id) qs.set('workerId', matchedWorkerForSharedLogs.id);
+          if (workerCode) qs.set('workerCode', workerCode);
+          if (workerUserId) qs.set('workerUserId', workerUserId);
+          if (workerEmail) qs.set('workerEmail', workerEmail);
+          if (targetPhone) qs.set('workerPhone', targetPhone);
+          for (const url of getApiCandidateUrls(`/api/notifications/worker-alerts?${qs.toString()}`)) {
+            try {
+              const res = await fetch(url);
+              if (res.ok) {
+                const data = await res.json();
+                if (Array.isArray(data)) return data as WorkerNotification[];
+              }
+            } catch {
+              // try next candidate
+            }
+          }
+          return [] as WorkerNotification[];
+        })()
+      ]);
+
+      const merged = new Map<string, WorkerNotification>();
+      [...cloudAlerts, ...apiAlerts].forEach((a) => {
+        if (a && a.id) merged.set(a.id, a);
+      });
+      if (merged.size > 0) {
+        setWorkerAlerts(
+          Array.from(merged.values())
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+            .slice(0, 15)
+        );
+      }
+    } finally {
+      setRefreshingSharedLogs(false);
+    }
+  }, [currentUser, matchedWorkerForSharedLogs, regPhone]);
+
+  useEffect(() => {
+    if (!currentUser && !matchedWorkerForSharedLogs) {
+      setSharedCloudCallLogs([]);
+      return;
+    }
+    const unsub = subscribeSharedCallLogsForUser(currentUser, matchedWorkerForSharedLogs, (logs) => {
+      setSharedCloudCallLogs(logs);
+    });
+    syncSharedLogsAndAlerts().catch(() => {});
+    return () => {
+      unsub();
+    };
+  }, [currentUser?.id, currentUser?.email, currentUser?.phone, matchedWorkerForSharedLogs?.id, syncSharedLogsAndAlerts]);
+
+  useEffect(() => {
+    if (activeTab === 'settings') {
+      syncSharedLogsAndAlerts().catch(() => {});
+    }
+  }, [activeTab, syncSharedLogsAndAlerts]);
 
   // Handle hardware Back button on Android smoothly without abrupt app exit
   useEffect(() => {
@@ -1857,17 +2003,24 @@ function NativeApp() {
       'call',
       {
         workerId: resolvedWorkerMeta?.id,
-        userId: (resolvedWorkerMeta as any)?.userId,
+        workerCode: resolvedWorkerMeta?.workerId,
+        workerEmail: resolvedWorkerMeta?.email,
+        userId: resolvedWorkerMeta?.userId,
         customerId: currentUser?.id,
+        callerEmail: currentUser?.email,
         location: cleanLoc || userLocationName,
         pushToken: resolvedWorkerMeta?.pushToken || resolvedWorkerMeta?.fcmToken
       }
     ).catch(() => {});
 
-    // Save call to Call History (Local + AsyncStorage + Cloud Firestore + Backend)
+    // Save call to shared Call History (Local + AsyncStorage + Cloud Firestore + Backend)
     try {
+      const resolvedLocationText = (customLocation || userLocationName || '').trim();
       addCallRecord({
         workerId: resolvedWorkerMeta?.id || `w_${cleanPhone.slice(-6)}`,
+        workerUserId: resolvedWorkerMeta?.userId,
+        workerCode: resolvedWorkerMeta?.workerId,
+        workerEmail: resolvedWorkerMeta?.email,
         workerName: workerName || resolvedWorkerMeta?.name || 'Artisan',
         workerCategory: workerCategory || resolvedWorkerMeta?.category || 'Artisan',
         workerPhone: cleanPhone,
@@ -1875,9 +2028,14 @@ function NativeApp() {
         workerCity: resolvedWorkerMeta?.city,
         workerRating: resolvedWorkerMeta?.rating,
         type: 'phone',
+        callType: 'phone',
+        status: 'outgoing_call',
         callerId: currentUser?.id,
         callerName,
-        location: customLocation || userLocationName
+        callerEmail: currentUser?.email,
+        callerPhone: callerPhone || undefined,
+        location: resolvedLocationText || undefined,
+        locationText: resolvedLocationText || undefined
       });
     } catch {}
 
@@ -1979,8 +2137,11 @@ function NativeApp() {
       'gps_share',
       {
         workerId: worker.id,
-        userId: (worker as any).userId,
+        workerCode: worker.workerId,
+        workerEmail: worker.email,
+        userId: worker.userId,
         customerId: currentUser?.id,
+        callerEmail: currentUser?.email,
         location: cleanGpsLoc || addressText,
         pushToken: worker.pushToken || worker.fcmToken
       }
@@ -1990,10 +2151,13 @@ function NativeApp() {
       ? `Hello ${worker.name}, I would like to book a ride via Quick Karya:\n📍 Pickup: ${addressText}\n🎯 Drop: ${overrideDrop?.trim() || 'Full Day / As required'}\n🗺️ Google Maps Pin: ${mapsUrl}\n👤 Customer: ${customerName}\nPlease confirm your availability. Thank you!`
       : `Hello ${worker.name}, here is my service location for Quick Karya (${worker.category}):\n📍 Address: ${addressText}\n🗺️ Google Maps Navigation Pin: ${mapsUrl}\n👤 Customer: ${customerName}\nPlease navigate to this location. Thank you!`;
 
-    // Save WhatsApp sharing to Call History
+    // Save WhatsApp sharing to shared Call History
     try {
       addCallRecord({
         workerId: worker.id,
+        workerUserId: worker.userId,
+        workerCode: worker.workerId,
+        workerEmail: worker.email,
         workerName: worker.name,
         workerCategory: worker.category,
         workerPhone: worker.phone,
@@ -2001,9 +2165,14 @@ function NativeApp() {
         workerCity: worker.city,
         workerRating: worker.rating,
         type: 'whatsapp',
+        callType: 'whatsapp',
+        status: 'whatsapp_inquiry',
         callerId: currentUser?.id,
         callerName: customerName,
-        location: addressText
+        callerEmail: currentUser?.email,
+        callerPhone: customerPhone || undefined,
+        location: addressText,
+        locationText: addressText
       });
     } catch {}
 
@@ -2176,7 +2345,8 @@ function NativeApp() {
         photo: regPhoto || existing.photo,
         workPhotos: sanitizeWorkPhotos(regWorkPhotos),
         skills: regSubRole ? [regSubRole.trim(), regCategory] : [regCategory],
-        ...(currentUser?.id ? { userId: currentUser.id } : {})
+        ...(currentUser?.id ? { userId: currentUser.id } : {}),
+        ...(currentUser?.email ? { email: currentUser.email.trim().toLowerCase() } : {})
       } as WorkerProfile;
     } else {
       targetWorker = {
@@ -2206,7 +2376,8 @@ function NativeApp() {
         photo: regPhoto || undefined,
         workPhotos: sanitizeWorkPhotos(regWorkPhotos),
         emergencyAvailable: regCategory === 'Emergency Highway Assistance',
-        ...(currentUser?.id ? { userId: currentUser.id } : {})
+        ...(currentUser?.id ? { userId: currentUser.id } : {}),
+        ...(currentUser?.email ? { email: currentUser.email.trim().toLowerCase() } : {})
       } as WorkerProfile;
     }
 
@@ -2258,7 +2429,8 @@ function NativeApp() {
           longitude: targetWorker.longitude,
           photo: targetWorker.photo,
           workPhotos: targetWorker.workPhotos || [],
-          userId: currentUser?.id
+          userId: currentUser?.id,
+          email: targetWorker.email || currentUser?.email
         })
       }).catch((apiErr) => {
         console.warn('Backend API worker registration error:', apiErr);
@@ -2285,13 +2457,28 @@ function NativeApp() {
   };
 
   const cleanUserPhone = normalizePhone10(currentUser?.phone || regPhone);
-  const activeWorkerProfile = workers.find(
-    (w) =>
-      (currentUser?.workerId && w.workerId === currentUser.workerId) ||
-      (currentUser?.id && (w.id === currentUser.id || (w as any).userId === currentUser.id)) ||
-      (cleanUserPhone && normalizePhone10(w.phone) === cleanUserPhone)
-  );
+  const activeWorkerProfile = matchedWorkerForSharedLogs;
   const hasActiveWorkerProfile = Boolean(activeWorkerProfile);
+  const unifiedCallHistory = useMemo(
+    () =>
+      buildUnifiedCallHistoryForUser(
+        nativeCallHistory,
+        sharedCloudCallLogs,
+        currentUser,
+        activeWorkerProfile
+      ),
+    [nativeCallHistory, sharedCloudCallLogs, currentUser, activeWorkerProfile]
+  );
+  const displayedNativeCallHistory: CallLogViewItem[] =
+    callHistoryFilter === 'incoming'
+      ? unifiedCallHistory.incomingLogs
+      : callHistoryFilter === 'outgoing'
+        ? unifiedCallHistory.outgoingLogs
+        : unifiedCallHistory.allLogs;
+  const unreadWorkerAlertsCount = useMemo(
+    () => workerAlerts.filter((a) => !a.read).length,
+    [workerAlerts]
+  );
   const customerIdSeed = currentUser?.id || currentUser?.email || regPhone || '799001';
   const customerAccountId = `QK-CUST-${Math.abs(
     customerIdSeed.split('').reduce((a, b) => a + b.charCodeAt(0), 10000)
@@ -3878,27 +4065,45 @@ function NativeApp() {
               </View>
             </View>
 
-            {/* Collapsible Worker Call History Section (Collapsed by Default) */}
+            {/* Collapsible Shared Call History Section (Caller Outgoing + Worker Incoming) */}
             <View style={styles.settingsCard}>
               <TouchableOpacity
                 activeOpacity={0.8}
-                onPress={() => setIsSettingsCallHistoryExpanded((prev) => !prev)}
+                onPress={() => {
+                  const nextOpen = !isSettingsCallHistoryExpanded;
+                  setIsSettingsCallHistoryExpanded(nextOpen);
+                  if (nextOpen) {
+                    syncSharedLogsAndAlerts().catch(() => {});
+                  }
+                }}
                 style={styles.collapsibleCallToggleBtn}
               >
                 <Text style={styles.collapsibleCallToggleText}>
-                  📞 Call History ({nativeCallHistory.length}) -{' '}
-                  {isSettingsCallHistoryExpanded ? 'Hide ▲' : 'View ▼'}
+                  📞 Call History ({unifiedCallHistory.allLogs.length})
+                  {unifiedCallHistory.incomingLogs.length > 0
+                    ? ` • ${unifiedCallHistory.incomingLogs.length} Incoming`
+                    : ''}{' '}
+                  - {isSettingsCallHistoryExpanded ? 'Hide ▲' : 'View ▼'}
                 </Text>
               </TouchableOpacity>
 
               {isSettingsCallHistoryExpanded && (
                 <View style={{ marginTop: 10 }}>
-                  {nativeCallHistory.length > 0 && (
-                    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 8 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <TouchableOpacity
+                      onPress={() => syncSharedLogsAndAlerts()}
+                      style={{ paddingVertical: 2, paddingHorizontal: 6 }}
+                    >
+                      <Text style={{ fontSize: 11, color: '#001F3F', fontWeight: 'bold' }}>
+                        {refreshingSharedLogs ? '⟳ Syncing...' : '⟳ Sync History'}
+                      </Text>
+                    </TouchableOpacity>
+                    {unifiedCallHistory.allLogs.length > 0 && (
                       <TouchableOpacity
                         onPress={() => {
                           clearCallHistory();
                           setNativeCallHistory([]);
+                          setSharedCloudCallLogs([]);
                           AsyncStorage.removeItem(CALL_HISTORY_ASYNC_KEY).catch(() => {});
                         }}
                         style={{ paddingVertical: 2, paddingHorizontal: 6 }}
@@ -3907,159 +4112,349 @@ function NativeApp() {
                           Clear All History
                         </Text>
                       </TouchableOpacity>
+                    )}
+                  </View>
+
+                  {(hasActiveWorkerProfile || unifiedCallHistory.incomingLogs.length > 0) && (
+                    <View style={{ flexDirection: 'row', gap: 6, marginBottom: 10 }}>
+                      {(
+                        [
+                          { key: 'all', label: `All (${unifiedCallHistory.allLogs.length})` },
+                          { key: 'incoming', label: `Incoming (${unifiedCallHistory.incomingLogs.length})` },
+                          { key: 'outgoing', label: `Outgoing (${unifiedCallHistory.outgoingLogs.length})` }
+                        ] as const
+                      ).map((tab) => {
+                        const isActive = callHistoryFilter === tab.key;
+                        return (
+                          <TouchableOpacity
+                            key={tab.key}
+                            onPress={() => setCallHistoryFilter(tab.key)}
+                            style={{
+                              paddingHorizontal: 10,
+                              paddingVertical: 5,
+                              borderRadius: 8,
+                              borderWidth: 1,
+                              backgroundColor: isActive ? '#001F3F' : '#f9fafb',
+                              borderColor: isActive ? '#FFA500' : '#e5e7eb'
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 'bold',
+                                color: isActive ? '#FFD700' : '#4b5563'
+                              }}
+                            >
+                              {tab.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
                     </View>
                   )}
 
-                  {nativeCallHistory.length === 0 ? (
+                  {displayedNativeCallHistory.length === 0 ? (
                     <View style={{ paddingVertical: 14, alignItems: 'center', backgroundColor: '#f9fafb', borderRadius: 12 }}>
                       <Text style={{ fontSize: 18, marginBottom: 4 }}>📞</Text>
                       <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#374151' }}>No Call History Yet</Text>
                       <Text style={{ fontSize: 11, color: '#9ca3af', textAlign: 'center', marginTop: 2, paddingHorizontal: 12 }}>
-                        Your recent worker calls and emergency highway inquiries will appear here.
+                        {hasActiveWorkerProfile
+                          ? 'Customer calls to your worker profile and your outgoing calls will sync here automatically.'
+                          : 'Your recent worker calls and WhatsApp inquiries will appear here.'}
                       </Text>
                     </View>
                   ) : (
                     <View style={{ gap: 8 }}>
-                  {nativeCallHistory.slice(0, 50).map((log) => {
-                    const matchedWorker = workers.find(
-                      (w) => w.id === log.workerId || w.phone.replace(/[^0-9]/g, '').slice(-10) === log.workerPhone.replace(/[^0-9]/g, '').slice(-10)
-                    );
-                    const initials = (log.workerName || 'WK')
-                      .split(' ')
-                      .map((n) => n[0])
-                      .filter(Boolean)
-                      .slice(0, 2)
-                      .join('')
-                      .toUpperCase();
-                    return (
-                      <View
-                        key={log.id}
-                        style={{
-                          padding: 10,
-                          backgroundColor: '#f9fafb',
-                          borderRadius: 12,
-                          borderWidth: 1,
-                          borderColor: '#e5e7eb',
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 8
-                        }}
-                      >
-                        <View
-                          style={{
-                            width: 38,
-                            height: 38,
-                            borderRadius: 19,
-                            backgroundColor: '#001F3F',
-                            borderWidth: 1.5,
-                            borderColor: '#FFA500',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            overflow: 'hidden'
-                          }}
-                        >
-                          {log.workerPhoto ? (
-                            <Image source={{ uri: log.workerPhoto }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-                          ) : (
-                            <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#FFD700' }}>{initials}</Text>
-                          )}
-                        </View>
+                      {displayedNativeCallHistory.slice(0, 50).map((log) => {
+                        const isIncoming = log.direction === 'incoming_call';
+                        const matchedWorker = workers.find(
+                          (w) =>
+                            w.id === log.workerId ||
+                            (log.workerCode && w.workerId === log.workerCode) ||
+                            normalizePhone10(w.phone) === normalizePhone10(log.workerPhone)
+                        );
+                        const displayTitle = isIncoming
+                          ? log.callerName || 'Quick Karya Customer'
+                          : log.workerName;
+                        const displayPhoneLine = isIncoming
+                          ? `${log.workerCategory} • ${log.callerPhone || log.callerEmail || 'Caller protected'}`
+                          : `${log.workerCategory} • ${log.workerPhone}`;
+                        const locLabel = log.locationText || log.location;
+                        const initials = (displayTitle || 'WK')
+                          .split(' ')
+                          .map((n) => n[0])
+                          .filter(Boolean)
+                          .slice(0, 2)
+                          .join('')
+                          .toUpperCase();
+                        const canCallAction = !isIncoming || Boolean(log.callerPhone);
 
-                        <View style={{ flex: 1 }}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#111827' }} numberOfLines={1}>
-                              {log.workerName}
-                            </Text>
+                        return (
+                          <View
+                            key={`${log.direction}_${log.id}`}
+                            style={{
+                              padding: 10,
+                              backgroundColor: '#f9fafb',
+                              borderRadius: 12,
+                              borderWidth: 1,
+                              borderColor: isIncoming ? '#FDE68A' : '#e5e7eb',
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8
+                            }}
+                          >
                             <View
                               style={{
-                                paddingHorizontal: 6,
-                                paddingVertical: 1,
-                                borderRadius: 4,
-                                backgroundColor: log.type === 'sos' ? '#fee2e2' : log.type === 'whatsapp' ? '#dcfce7' : '#dbeafe'
+                                width: 38,
+                                height: 38,
+                                borderRadius: 19,
+                                backgroundColor: '#001F3F',
+                                borderWidth: 1.5,
+                                borderColor: '#FFA500',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                overflow: 'hidden'
                               }}
                             >
-                              <Text
-                                style={{
-                                  fontSize: 9,
-                                  fontWeight: 'bold',
-                                  color: log.type === 'sos' ? '#991b1b' : log.type === 'whatsapp' ? '#166534' : '#1e40af'
-                                }}
-                              >
-                                {log.type === 'sos' ? '🚨 SOS' : log.type === 'whatsapp' ? '💬 WhatsApp' : '📞 Call'}
+                              {!isIncoming && log.workerPhoto ? (
+                                <Image source={{ uri: log.workerPhoto }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                              ) : (
+                                <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#FFD700' }}>
+                                  {isIncoming ? '📥' : initials}
+                                </Text>
+                              )}
+                            </View>
+
+                            <View style={{ flex: 1 }}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#111827' }} numberOfLines={1}>
+                                  {displayTitle}
+                                </Text>
+                                <View
+                                  style={{
+                                    paddingHorizontal: 6,
+                                    paddingVertical: 1,
+                                    borderRadius: 4,
+                                    backgroundColor: isIncoming
+                                      ? '#fef3c7'
+                                      : log.type === 'whatsapp'
+                                        ? '#dcfce7'
+                                        : '#dbeafe'
+                                  }}
+                                >
+                                  <Text
+                                    style={{
+                                      fontSize: 9,
+                                      fontWeight: 'bold',
+                                      color: isIncoming
+                                        ? '#92400e'
+                                        : log.type === 'whatsapp'
+                                          ? '#166534'
+                                          : '#1e40af'
+                                    }}
+                                  >
+                                    {isIncoming
+                                      ? log.type === 'whatsapp'
+                                        ? '📥 Incoming Inquiry'
+                                        : '📥 Incoming Call'
+                                      : log.type === 'whatsapp'
+                                        ? '💬 WhatsApp'
+                                        : '📤 Outgoing Call'}
+                                  </Text>
+                                </View>
+                              </View>
+                              <Text style={{ fontSize: 11, color: '#b45309', marginTop: 1 }} numberOfLines={1}>
+                                {displayPhoneLine}
+                              </Text>
+                              <Text style={{ fontSize: 10, color: '#6b7280', marginTop: 2 }} numberOfLines={1}>
+                                {new Date(log.createdAt || log.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })} at{' '}
+                                {new Date(log.createdAt || log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                {locLabel ? ` • 📍 ${locLabel}` : ''}
                               </Text>
                             </View>
-                          </View>
-                          <Text style={{ fontSize: 11, color: '#b45309', marginTop: 1 }} numberOfLines={1}>
-                            {log.workerCategory} • {log.workerPhone}
-                          </Text>
-                          <Text style={{ fontSize: 10, color: '#6b7280', marginTop: 2 }} numberOfLines={1}>
-                            {new Date(log.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })} at{' '}
-                            {new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                            {log.location ? ` • 📍 ${log.location}` : ''}
-                          </Text>
-                        </View>
 
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <TouchableOpacity
-                            onPress={() => {
-                              if (matchedWorker) {
-                                openCallDispatchModal(matchedWorker);
-                              } else {
-                                handleCall(log.workerPhone, log.workerName, log.workerCategory);
-                              }
-                            }}
-                            style={{
-                              backgroundColor: '#FFA500',
-                              paddingVertical: 6,
-                              paddingHorizontal: 10,
-                              borderRadius: 8
-                            }}
-                          >
-                            <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#001F3F' }}>
-                              Call Again
-                            </Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            onPress={() => deleteCallRecord(log.id)}
-                            style={{
-                              backgroundColor: '#fee2e2',
-                              paddingVertical: 6,
-                              paddingHorizontal: 8,
-                              borderRadius: 8
-                            }}
-                            accessibilityLabel="Delete call log"
-                          >
-                            <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#b91c1c' }}>✕</Text>
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    );
-                  })}
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              {canCallAction && (
+                                <TouchableOpacity
+                                  onPress={() => {
+                                    if (isIncoming && log.callerPhone) {
+                                      Linking.openURL(`tel:${log.callerPhone.replace(/[^0-9+]/g, '')}`).catch(() => {});
+                                    } else if (matchedWorker) {
+                                      openCallDispatchModal(matchedWorker);
+                                    } else {
+                                      handleCall(log.workerPhone, log.workerName, log.workerCategory, undefined, locLabel);
+                                    }
+                                  }}
+                                  style={{
+                                    backgroundColor: '#FFA500',
+                                    paddingVertical: 6,
+                                    paddingHorizontal: 10,
+                                    borderRadius: 8
+                                  }}
+                                >
+                                  <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#001F3F' }}>
+                                    {isIncoming ? 'Call Back' : 'Call Again'}
+                                  </Text>
+                                </TouchableOpacity>
+                              )}
+                              <TouchableOpacity
+                                onPress={() => {
+                                  deleteCallRecord(log.id);
+                                  setSharedCloudCallLogs((prev) => prev.filter((item) => item.id !== log.id));
+                                }}
+                                style={{
+                                  backgroundColor: '#fee2e2',
+                                  paddingVertical: 6,
+                                  paddingHorizontal: 8,
+                                  borderRadius: 8
+                                }}
+                                accessibilityLabel="Delete call log"
+                              >
+                                <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#b91c1c' }}>✕</Text>
+                              </TouchableOpacity>
+                            </View>
+                          </View>
+                        );
+                      })}
                     </View>
                   )}
                 </View>
               )}
             </View>
 
-            {/* Notification & Call Alerts Settings */}
+            {/* Notification & Call Alerts Settings + Recent Incoming Alerts Feed */}
             <View style={styles.settingsCard}>
-              <Text style={styles.settingsSectionTitle}>ALERTS & NOTIFICATIONS</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                <Text style={[styles.settingsSectionTitle, { marginBottom: 0 }]}>
+                  ALERTS &amp; NOTIFICATIONS
+                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {unreadWorkerAlertsCount > 0 && (
+                    <View style={{ backgroundColor: '#FFA500', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 10 }}>
+                      <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#001F3F' }}>
+                        {unreadWorkerAlertsCount} New
+                      </Text>
+                    </View>
+                  )}
+                  <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#15803d' }}>
+                    ● LIVE
+                  </Text>
+                </View>
+              </View>
+
               <View style={styles.settingsRow}>
                 <View style={styles.settingsRowTextCol}>
-                  <Text style={styles.settingsRowLabel}>Push Notifications</Text>
-                  <Text style={styles.settingsRowSub}>Alerts for direct artisan calls & service bookings</Text>
+                  <Text style={styles.settingsRowLabel}>Push Notifications &amp; Tray Alerts</Text>
+                  <Text style={styles.settingsRowSub}>
+                    {nativePushPermStatus === 'granted'
+                      ? 'System tray alerts enabled for direct artisan calls'
+                      : 'Tap Enable to allow tray notifications on this phone'}
+                  </Text>
                 </View>
-                <Text style={styles.settingsToggleOn}>ENABLED ✓</Text>
+                {nativePushPermStatus === 'granted' ? (
+                  <Text style={styles.settingsToggleOn}>ENABLED ✓</Text>
+                ) : (
+                  <TouchableOpacity
+                    style={styles.settingsActionBtnSmall}
+                    onPress={async () => {
+                      await setupNotifications().catch(() => {});
+                      const tok = await registerForWorkerPushTokenAsync().catch(() => null);
+                      const p = await Notifications.getPermissionsAsync().catch(() => null);
+                      if (p?.status === 'granted') {
+                        setNativePushPermStatus('granted');
+                        if (tok && activeWorkerProfile && activeWorkerProfile.pushToken !== tok) {
+                          saveWorkerToCloud({ ...activeWorkerProfile, pushToken: tok }).catch(() => {});
+                        }
+                      } else {
+                        Alert.alert('Notifications', 'Please enable notifications for Quick Karya in Android Settings.');
+                      }
+                    }}
+                  >
+                    <Text style={styles.settingsActionBtnSmallText}>Enable</Text>
+                  </TouchableOpacity>
+                )}
               </View>
+
               <View style={styles.settingsDivider} />
               <View style={styles.settingsRow}>
                 <View style={styles.settingsRowTextCol}>
                   <Text style={styles.settingsRowLabel}>Worker Call Alert System</Text>
-                  <Text style={styles.settingsRowSub}>Prompts artisan device with customer caller identity</Text>
+                  <Text style={styles.settingsRowSub}>
+                    Prompts artisan device with sound, vibration &amp; caller identity
+                  </Text>
                 </View>
-                <Text style={styles.settingsToggleOn}>ENABLED ✓</Text>
+                <Text style={styles.settingsToggleOn}>ACTIVE ✓</Text>
               </View>
+
+              {(hasActiveWorkerProfile || workerAlerts.length > 0) && (
+                <>
+                  <View style={styles.settingsDivider} />
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#4b5563', textTransform: 'uppercase' }}>
+                      Recent Incoming Call Alerts
+                    </Text>
+                    {unreadWorkerAlertsCount > 0 && (
+                      <TouchableOpacity
+                        onPress={async () => {
+                          const unreadIds = workerAlerts.filter((a) => !a.read).map((a) => a.id);
+                          setWorkerAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
+                          await Promise.all(unreadIds.map((id) => markWorkerNotificationReadInCloud(id).catch(() => {})));
+                        }}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#001F3F' }}>
+                          ✓ Mark All Read
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+
+                  {workerAlerts.length === 0 ? (
+                    <Text style={{ fontSize: 11, color: '#9ca3af', textAlign: 'center', paddingVertical: 8 }}>
+                      No incoming call alerts yet. When a customer calls you, it appears here immediately.
+                    </Text>
+                  ) : (
+                    <View style={{ gap: 8 }}>
+                      {workerAlerts.slice(0, 10).map((alert) => (
+                        <View
+                          key={alert.id}
+                          style={{
+                            padding: 10,
+                            borderRadius: 10,
+                            borderWidth: 1,
+                            borderColor: alert.read ? '#e5e7eb' : '#FFA500',
+                            backgroundColor: alert.read ? '#f9fafb' : '#FFFBEB'
+                          }}
+                        >
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                            <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#001F3F', flex: 1 }}>
+                              {alert.title}
+                            </Text>
+                            {!alert.read && (
+                              <TouchableOpacity
+                                onPress={() => {
+                                  setWorkerAlerts((prev) =>
+                                    prev.map((a) => (a.id === alert.id ? { ...a, read: true } : a))
+                                  );
+                                  markWorkerNotificationReadInCloud(alert.id).catch(() => {});
+                                }}
+                                style={{ backgroundColor: '#001F3F', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}
+                              >
+                                <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#FFD700' }}>Mark Read</Text>
+                              </TouchableOpacity>
+                            )}
+                          </View>
+                          <Text style={{ fontSize: 11, color: '#374151', marginTop: 3 }}>{alert.message}</Text>
+                          <Text style={{ fontSize: 10, color: '#9ca3af', marginTop: 3 }}>
+                            {new Date(alert.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' })} •{' '}
+                            {new Date(alert.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </>
+              )}
             </View>
 
             {/* Location & GPS Sharing Preferences */}

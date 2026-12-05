@@ -1,23 +1,24 @@
-import React, { useState, useEffect } from 'react';
-import { AppUser, UserLocation, CallLogRecord } from '../types';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { AppUser, UserLocation, CallLogRecord, WorkerProfile, WorkerNotification } from '../types';
 import {
   Settings,
   Bell,
   MapPin,
-  ShieldCheck,
   Smartphone,
   RefreshCw,
   LogOut,
-  Info,
   ChevronRight,
   ChevronDown,
   ChevronUp,
   Check,
+  CheckCheck,
   User,
   Radio,
   Sliders,
   Phone,
   PhoneCall,
+  PhoneIncoming,
+  PhoneOutgoing,
   Trash2,
   Clock,
   Share2,
@@ -25,10 +26,27 @@ import {
 } from 'lucide-react';
 import {
   getCallHistory,
+  addCallRecord,
   clearCallHistory,
   deleteCallRecord,
-  CALL_HISTORY_UPDATED_EVENT
+  CALL_HISTORY_UPDATED_EVENT,
+  buildUnifiedCallHistoryForUser,
+  refreshSharedCallLogsForUser,
+  subscribeSharedCallLogsForUser,
+  CallLogViewItem
 } from '../utils/callHistory';
+import {
+  subscribeWorkerNotificationsFromCloud,
+  fetchWorkerNotificationsFromCloud,
+  markWorkerNotificationReadInCloud,
+  normalizePhone10
+} from '../firebase';
+import {
+  triggerCallWorkerNotification,
+  getWebNotificationPermission,
+  requestWebNotificationPermission
+} from '../utils/notifications';
+import { getApiCandidateUrls } from '../config';
 
 interface SettingsViewProps {
   user: AppUser | null;
@@ -40,6 +58,8 @@ interface SettingsViewProps {
   onRefreshDirectory?: () => void;
   hasActiveWorkerProfile?: boolean;
   activeWorkerId?: string;
+  activeWorkerProfile?: WorkerProfile | null;
+  workers?: WorkerProfile[];
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -51,7 +71,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDone,
   onRefreshDirectory,
   hasActiveWorkerProfile = false,
-  activeWorkerId
+  activeWorkerId,
+  activeWorkerProfile = null,
+  workers = []
 }) => {
   const [pushNotifs, setPushNotifs] = useState(true);
   const [callAlerts, setCallAlerts] = useState(true);
@@ -62,13 +84,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [isCallHistoryExpanded, setIsCallHistoryExpanded] = useState(false);
-  const [callHistory, setCallHistory] = useState<CallLogRecord[]>(() => getCallHistory());
+  const [callHistoryFilter, setCallHistoryFilter] = useState<'all' | 'incoming' | 'outgoing'>('all');
+  const [localCallHistory, setLocalCallHistory] = useState<CallLogRecord[]>(() => getCallHistory());
+  const [sharedCloudCallLogs, setSharedCloudCallLogs] = useState<CallLogRecord[]>([]);
+  const [refreshingLogs, setRefreshingLogs] = useState(false);
+  const [recentAlerts, setRecentAlerts] = useState<WorkerNotification[]>([]);
+  const [notifPermission, setNotifPermission] = useState<'granted' | 'denied' | 'default' | 'unsupported'>(() =>
+    getWebNotificationPermission()
+  );
 
   const customerIdSeed = user?.id || user?.email || user?.phone || '799001';
   const customerAccountId = `QK-CUST-${Math.abs(
     customerIdSeed.split('').reduce((a, b) => a + b.charCodeAt(0), 10000)
   )}`;
-  const resolvedWorkerId = activeWorkerId || user?.workerId;
+  const resolvedWorkerId = activeWorkerId || activeWorkerProfile?.workerId || user?.workerId;
 
   const SHARE_APP_URL = 'https://ais-pre-hpm4hugeyt2slmwiro2zk5-94418484178.asia-southeast1.run.app';
   const SHARE_APP_MESSAGE = `Check out Quick Karya — Direct Artisan Call Directory for Plumbers, Electricians, Drivers & Local Workers near you: ${SHARE_APP_URL}`;
@@ -95,35 +124,226 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     } catch {}
   };
 
+  const refreshSharedLogsAndAlerts = useCallback(async () => {
+    if (!user && !activeWorkerProfile) return;
+    setRefreshingLogs(true);
+    try {
+      const logs = await refreshSharedCallLogsForUser(user, activeWorkerProfile);
+      setSharedCloudCallLogs(logs);
+
+      const targetPhone = activeWorkerProfile?.phone || user?.phone;
+      const workerIds = [activeWorkerProfile?.id, resolvedWorkerId].filter(
+        (v): v is string => typeof v === 'string' && v.trim().length >= 2
+      );
+      const workerUserId = activeWorkerProfile?.userId || user?.id;
+      const workerEmail = activeWorkerProfile?.email || user?.email;
+
+      if (targetPhone || workerIds.length > 0 || workerUserId || workerEmail || resolvedWorkerId) {
+        const [cloudAlerts, apiAlerts] = await Promise.all([
+          fetchWorkerNotificationsFromCloud({
+            phone: targetPhone,
+            workerIds,
+            workerUserId,
+            workerEmail,
+            workerCode: resolvedWorkerId
+          }).catch(() => []),
+          (async () => {
+            const qs = new URLSearchParams();
+            if (activeWorkerProfile?.id) qs.set('workerId', activeWorkerProfile.id);
+            if (resolvedWorkerId) qs.set('workerCode', resolvedWorkerId);
+            if (workerUserId) qs.set('workerUserId', workerUserId);
+            if (workerEmail) qs.set('workerEmail', workerEmail);
+            if (targetPhone) qs.set('workerPhone', targetPhone);
+            for (const url of getApiCandidateUrls(`/api/notifications/worker-alerts?${qs.toString()}`)) {
+              try {
+                const res = await fetch(url);
+                if (res.ok) {
+                  const data = await res.json();
+                  if (Array.isArray(data)) return data as WorkerNotification[];
+                }
+              } catch {
+                // try next
+              }
+            }
+            return [] as WorkerNotification[];
+          })()
+        ]);
+        const mergedAlerts = new Map<string, WorkerNotification>();
+        [...cloudAlerts, ...apiAlerts].forEach((a) => {
+          if (a && a.id) mergedAlerts.set(a.id, a);
+        });
+        setRecentAlerts(
+          Array.from(mergedAlerts.values())
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+            .slice(0, 15)
+        );
+      }
+    } finally {
+      setRefreshingLogs(false);
+    }
+  }, [user, activeWorkerProfile, resolvedWorkerId]);
+
   useEffect(() => {
-    setCallHistory(getCallHistory());
+    setLocalCallHistory(getCallHistory());
     const handleUpdate = () => {
-      setCallHistory(getCallHistory());
+      setLocalCallHistory(getCallHistory());
     };
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener(CALL_HISTORY_UPDATED_EVENT, handleUpdate);
-      return () => {
-        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-          window.removeEventListener(CALL_HISTORY_UPDATED_EVENT, handleUpdate);
-        }
-      };
     }
-  }, []);
 
-  const handleCallAgain = (phone: string) => {
-    const raw = phone.replace(/[^0-9+]/g, '');
+    const unsubShared = subscribeSharedCallLogsForUser(user, activeWorkerProfile, (logs) => {
+      setSharedCloudCallLogs(logs);
+    });
+
+    const targetPhone = activeWorkerProfile?.phone || user?.phone;
+    const workerIds = [activeWorkerProfile?.id, resolvedWorkerId].filter(
+      (v): v is string => typeof v === 'string' && v.trim().length >= 2
+    );
+    const unsubAlerts = subscribeWorkerNotificationsFromCloud(
+      targetPhone,
+      workerIds,
+      (alerts) => {
+        setRecentAlerts((prev) => {
+          const merged = new Map<string, WorkerNotification>();
+          prev.forEach((a) => merged.set(a.id, a));
+          alerts.forEach((a) => merged.set(a.id, a));
+          return Array.from(merged.values())
+            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+            .slice(0, 15);
+        });
+      },
+      {
+        workerUserId: activeWorkerProfile?.userId || user?.id,
+        workerEmail: activeWorkerProfile?.email || user?.email,
+        workerCode: resolvedWorkerId
+      }
+    );
+
+    refreshSharedLogsAndAlerts().catch(() => {});
+
+    return () => {
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener(CALL_HISTORY_UPDATED_EVENT, handleUpdate);
+      }
+      unsubShared();
+      unsubAlerts();
+    };
+  }, [user, activeWorkerProfile, resolvedWorkerId, refreshSharedLogsAndAlerts]);
+
+  const { allLogs, incomingLogs, outgoingLogs } = useMemo(
+    () => buildUnifiedCallHistoryForUser(localCallHistory, sharedCloudCallLogs, user, activeWorkerProfile),
+    [localCallHistory, sharedCloudCallLogs, user, activeWorkerProfile]
+  );
+
+  const showRoleTabs = hasActiveWorkerProfile || incomingLogs.length > 0;
+  const displayedCallLogs: CallLogViewItem[] =
+    callHistoryFilter === 'incoming'
+      ? incomingLogs
+      : callHistoryFilter === 'outgoing'
+        ? outgoingLogs
+        : allLogs;
+
+  const unreadAlertsCount = useMemo(
+    () => recentAlerts.filter((a) => !a.read).length,
+    [recentAlerts]
+  );
+
+  const handleCallAgain = (log: CallLogViewItem) => {
+    const isIncoming = log.direction === 'incoming_call';
+    if (isIncoming) {
+      if (!log.callerPhone) return;
+      const rawCaller = log.callerPhone.replace(/[^0-9+]/g, '');
+      window.location.href = `tel:${rawCaller}`;
+      return;
+    }
+
+    const matchedWorker = workers.find(
+      (w) =>
+        w.id === log.workerId ||
+        (log.workerCode && w.workerId === log.workerCode) ||
+        normalizePhone10(w.phone) === normalizePhone10(log.workerPhone)
+    );
+    const targetPhone = matchedWorker?.phone || log.workerPhone;
+    const raw = targetPhone.replace(/[^0-9+]/g, '');
+    const locText = (log.locationText || log.location || userLocation.city || '').trim();
+
+    triggerCallWorkerNotification(
+      matchedWorker?.name || log.workerName,
+      targetPhone,
+      matchedWorker?.category || log.workerCategory,
+      user?.name,
+      user?.phone,
+      'call',
+      {
+        workerId: matchedWorker?.id || log.workerId,
+        workerCode: matchedWorker?.workerId || log.workerCode,
+        workerEmail: matchedWorker?.email || log.workerEmail,
+        userId: matchedWorker?.userId || log.workerUserId,
+        customerId: user?.id,
+        callerEmail: user?.email,
+        location: locText,
+        pushToken: matchedWorker?.pushToken || matchedWorker?.fcmToken
+      }
+    ).catch(() => {});
+
+    try {
+      addCallRecord({
+        workerId: matchedWorker?.id || log.workerId,
+        workerUserId: matchedWorker?.userId || log.workerUserId,
+        workerCode: matchedWorker?.workerId || log.workerCode,
+        workerEmail: matchedWorker?.email || log.workerEmail,
+        workerName: matchedWorker?.name || log.workerName,
+        workerCategory: matchedWorker?.category || log.workerCategory,
+        workerPhone: targetPhone,
+        workerPhoto: matchedWorker?.photo || matchedWorker?.avatar || log.workerPhoto,
+        workerCity: matchedWorker?.city || log.workerCity,
+        workerRating: matchedWorker?.rating ?? log.workerRating,
+        type: 'phone',
+        callType: 'phone',
+        status: 'outgoing_call',
+        callerId: user?.id,
+        callerName: user?.name,
+        callerEmail: user?.email,
+        callerPhone: user?.phone,
+        location: locText || undefined,
+        locationText: locText || undefined
+      });
+    } catch {}
+
     window.location.href = `tel:${raw}`;
+  };
+
+  const handleMarkAlertRead = async (alertId: string) => {
+    setRecentAlerts((prev) =>
+      prev.map((a) => (a.id === alertId ? { ...a, read: true } : a))
+    );
+    await markWorkerNotificationReadInCloud(alertId).catch(() => {});
+  };
+
+  const handleMarkAllAlertsRead = async () => {
+    const unreadIds = recentAlerts.filter((a) => !a.read).map((a) => a.id);
+    if (unreadIds.length === 0) return;
+    setRecentAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
+    await Promise.all(unreadIds.map((id) => markWorkerNotificationReadInCloud(id).catch(() => {})));
+  };
+
+  const handleEnableBrowserAlerts = async () => {
+    const res = await requestWebNotificationPermission();
+    setNotifPermission(res);
   };
 
   const handleDeleteLog = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     deleteCallRecord(id);
-    setCallHistory(getCallHistory());
+    setLocalCallHistory(getCallHistory());
+    setSharedCloudCallLogs((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleClearAllLogs = () => {
     clearCallHistory();
-    setCallHistory([]);
+    setLocalCallHistory([]);
+    setSharedCloudCallLogs([]);
   };
 
   const handleClearCache = () => {
@@ -139,6 +359,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         }
       } catch {}
       if (onRefreshDirectory) onRefreshDirectory();
+      refreshSharedLogsAndAlerts().catch(() => {});
       setClearingCache(false);
       setClearedNotice(true);
       setTimeout(() => setClearedNotice(false), 3000);
@@ -206,19 +427,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* Collapsible Worker Call History Accordion (Collapsed by Default) */}
+        {/* Collapsible Shared Call History Accordion (Caller Outgoing + Worker Incoming) */}
         <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
           <button
             type="button"
             id="settings-call-history-toggle"
-            onClick={() => setIsCallHistoryExpanded((prev) => !prev)}
+            onClick={() => {
+              const nextOpen = !isCallHistoryExpanded;
+              setIsCallHistoryExpanded(nextOpen);
+              if (nextOpen) {
+                refreshSharedLogsAndAlerts().catch(() => {});
+              }
+            }}
             className="w-full p-3.5 flex items-center justify-between bg-[#001F3F] hover:bg-[#002b54] text-white transition-colors cursor-pointer"
           >
             <span className="flex items-center gap-2 text-xs font-bold">
               <PhoneCall className="w-4 h-4 text-[#FFA500]" />
               <span>
-                Call History ({callHistory.length}) - {isCallHistoryExpanded ? 'Hide' : 'View'}
+                Call History ({allLogs.length}) - {isCallHistoryExpanded ? 'Hide' : 'View'}
               </span>
+              {incomingLogs.length > 0 && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#FFA500] text-[#001F3F] font-black">
+                  {incomingLogs.length} Incoming
+                </span>
+              )}
             </span>
             {isCallHistoryExpanded ? (
               <ChevronUp className="w-4 h-4 text-[#FFD700]" />
@@ -229,136 +461,209 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           {isCallHistoryExpanded && (
             <div className="p-4 space-y-3 border-t border-gray-200">
-              <div className="flex items-center justify-between border-b border-gray-100 pb-2">
+              <div className="flex items-center justify-between border-b border-gray-100 pb-2 gap-2">
                 <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">
-                  Recent Calls &amp; Inquiries
+                  {hasActiveWorkerProfile ? 'Incoming & Outgoing Calls' : 'Recent Calls & Inquiries'}
                 </span>
-                {callHistory.length > 0 && (
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleClearAllLogs}
-                    className="text-[11px] font-bold text-red-600 hover:text-red-700 cursor-pointer"
+                    onClick={() => refreshSharedLogsAndAlerts()}
+                    className="text-[11px] font-bold text-[#001F3F] hover:text-[#FFA500] flex items-center gap-1 cursor-pointer"
+                    title="Sync Call History"
                   >
-                    Clear History
+                    <RefreshCw className={`w-3 h-3 ${refreshingLogs ? 'animate-spin' : ''}`} />
+                    <span>Sync</span>
                   </button>
-                )}
+                  {allLogs.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearAllLogs}
+                      className="text-[11px] font-bold text-red-600 hover:text-red-700 cursor-pointer"
+                    >
+                      Clear History
+                    </button>
+                  )}
+                </div>
               </div>
 
-          {callHistory.length === 0 ? (
-            <div className="py-6 text-center border border-dashed border-gray-200 rounded-xl space-y-1">
-              <Phone className="w-6 h-6 text-gray-300 mx-auto" />
-              <p className="text-xs font-semibold text-gray-700">No Call History Yet</p>
-              <p className="text-[11px] text-gray-400 max-w-xs mx-auto">
-                Calls and WhatsApp inquiries you make to local artisans will be saved here for quick recall.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
-              {callHistory.map((log) => {
-                const date = new Date(log.timestamp);
-                const formattedTime = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                const formattedDate = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+              {showRoleTabs && (
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      { key: 'all', label: `All (${allLogs.length})` },
+                      { key: 'incoming', label: `Incoming (${incomingLogs.length})` },
+                      { key: 'outgoing', label: `Outgoing (${outgoingLogs.length})` }
+                    ] as const
+                  ).map((tab) => {
+                    const active = callHistoryFilter === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => setCallHistoryFilter(tab.key)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#001F3F] text-amber-300 border-[#FFA500]'
+                            : 'bg-gray-50 text-gray-600 border-gray-200 hover:bg-gray-100'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
-                return (
-                  <div
-                    key={log.id}
-                    className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2.5 hover:border-amber-300 transition-all"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <div className="w-10 h-10 rounded-full bg-[#001F3F] text-amber-300 border border-[#FFA500]/40 flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden shadow-xs">
-                        {log.workerPhoto ? (
-                          <img
-                            src={log.workerPhoto}
-                            alt={log.workerName}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          log.workerName.slice(0, 2).toUpperCase()
-                        )}
-                      </div>
+              {displayedCallLogs.length === 0 ? (
+                <div className="py-6 text-center border border-dashed border-gray-200 rounded-xl space-y-1">
+                  <Phone className="w-6 h-6 text-gray-300 mx-auto" />
+                  <p className="text-xs font-semibold text-gray-700">No Call History Yet</p>
+                  <p className="text-[11px] text-gray-400 max-w-xs mx-auto">
+                    {hasActiveWorkerProfile
+                      ? 'Customer calls & inquiries to your artisan profile and your outgoing calls will sync here.'
+                      : 'Calls and WhatsApp inquiries you make to local artisans will be saved here for quick recall.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                  {displayedCallLogs.map((log) => {
+                    const isIncoming = log.direction === 'incoming_call';
+                    const date = new Date(log.createdAt || log.timestamp);
+                    const formattedTime = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                    const formattedDate = date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+                    const displayTitle = isIncoming
+                      ? log.callerName || 'Quick Karya Customer'
+                      : log.workerName;
+                    const displaySubtitlePhone = isIncoming
+                      ? log.callerPhone || log.callerEmail || 'Caller protected'
+                      : log.workerPhone;
+                    const locLabel = log.locationText || log.location;
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <h5 className="text-xs font-bold text-gray-900 truncate">
-                            {log.workerName}
-                          </h5>
-                          <span
-                            className={`text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded-md ${
-                              log.type === 'sos'
-                                ? 'bg-red-100 text-red-700 border border-red-200'
-                                : log.type === 'whatsapp'
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                : 'bg-blue-100 text-blue-800 border border-blue-200'
-                            }`}
-                          >
-                            {log.type === 'whatsapp'
-                              ? '💬 WhatsApp'
-                              : '📞 Phone Call'}
-                          </span>
-                        </div>
+                    return (
+                      <div
+                        key={`${log.direction}_${log.id}`}
+                        className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between gap-2.5 hover:border-amber-300 transition-all"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div className="w-10 h-10 rounded-full bg-[#001F3F] text-amber-300 border border-[#FFA500]/40 flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden shadow-xs">
+                            {!isIncoming && log.workerPhoto ? (
+                              <img
+                                src={log.workerPhoto}
+                                alt={displayTitle}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : isIncoming ? (
+                              <PhoneIncoming className="w-4 h-4 text-[#FFA500]" />
+                            ) : (
+                              displayTitle.slice(0, 2).toUpperCase()
+                            )}
+                          </div>
 
-                        <div className="flex items-center gap-2 text-[11px] text-gray-500 mt-0.5">
-                          <span className="font-medium text-amber-700">{log.workerCategory}</span>
-                          <span>•</span>
-                          <span className="font-mono">{log.workerPhone}</span>
-                        </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <h5 className="text-xs font-bold text-gray-900 truncate">
+                                {displayTitle}
+                              </h5>
+                              <span
+                                className={`text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded-md inline-flex items-center gap-0.5 ${
+                                  isIncoming
+                                    ? 'bg-amber-100 text-[#001F3F] border border-amber-300'
+                                    : log.type === 'whatsapp'
+                                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                      : 'bg-blue-100 text-blue-800 border border-blue-200'
+                                }`}
+                              >
+                                {isIncoming ? (
+                                  <>
+                                    <PhoneIncoming className="w-2.5 h-2.5" />
+                                    <span>{log.type === 'whatsapp' ? 'Incoming Inquiry' : 'Incoming Call'}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <PhoneOutgoing className="w-2.5 h-2.5" />
+                                    <span>{log.type === 'whatsapp' ? 'WhatsApp' : 'Outgoing Call'}</span>
+                                  </>
+                                )}
+                              </span>
+                            </div>
 
-                        <div className="flex items-center gap-1 text-[10px] text-gray-400 mt-0.5">
-                          <Clock className="w-3 h-3" />
-                          <span>{formattedDate}, {formattedTime}</span>
-                          {log.location && (
-                            <>
+                            <div className="flex items-center gap-2 text-[11px] text-gray-500 mt-0.5 flex-wrap">
+                              <span className="font-medium text-amber-700">{log.workerCategory}</span>
                               <span>•</span>
-                              <span className="truncate max-w-[120px]">{log.location}</span>
-                            </>
+                              <span className="font-mono truncate max-w-[140px]">{displaySubtitlePhone}</span>
+                            </div>
+
+                            <div className="flex items-center gap-1 text-[10px] text-gray-400 mt-0.5">
+                              <Clock className="w-3 h-3 shrink-0" />
+                              <span>{formattedDate}, {formattedTime}</span>
+                              {locLabel && (
+                                <>
+                                  <span>•</span>
+                                  <span className="truncate max-w-[120px]">{locLabel}</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {(!isIncoming || Boolean(log.callerPhone)) && (
+                            <button
+                              type="button"
+                              onClick={() => handleCallAgain(log)}
+                              className="p-2 rounded-lg bg-[#FFA500] hover:bg-[#FF8C00] text-[#001F3F] font-bold text-xs flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 transition-all"
+                              title={isIncoming ? 'Call Back Customer' : 'Call Again'}
+                            >
+                              <Phone className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">
+                                {isIncoming ? 'Call Back' : 'Call Again'}
+                              </span>
+                            </button>
                           )}
+
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteLog(log.id, e)}
+                            className="p-2 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-500 cursor-pointer transition-colors"
+                            title="Delete record"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleCallAgain(log.workerPhone)}
-                        className="p-2 rounded-lg bg-[#FFA500] hover:bg-[#FF8C00] text-[#001F3F] font-bold text-xs flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 transition-all"
-                        title="Call Again"
-                      >
-                        <Phone className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Call Again</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={(e) => handleDeleteLog(log.id, e)}
-                        className="p-2 rounded-lg hover:bg-red-50 text-gray-400 hover:text-red-500 cursor-pointer transition-colors"
-                        title="Delete record"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        {/* Notifications Settings */}
+        {/* Notifications & Recent Incoming Call Alerts */}
         <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-xs space-y-3">
-          <div className="flex items-center gap-2 border-b border-gray-100 pb-2">
-            <Bell className="w-4 h-4 text-[#FFA500]" />
-            <h4 className="font-bold text-gray-900 text-xs uppercase tracking-wider">
-              Alerts & Notifications
-            </h4>
+          <div className="flex items-center justify-between border-b border-gray-100 pb-2">
+            <div className="flex items-center gap-2">
+              <Bell className="w-4 h-4 text-[#FFA500]" />
+              <h4 className="font-bold text-gray-900 text-xs uppercase tracking-wider">
+                Alerts & Notifications
+              </h4>
+              {unreadAlertsCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-[#FFA500] text-[#001F3F] text-[10px] font-black">
+                  {unreadAlertsCount} New
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+              Real-Time Active
+            </span>
           </div>
 
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs font-bold text-gray-800">Push Notifications</p>
-                <p className="text-[11px] text-gray-500">Receive in-app alerts on new calls and updates</p>
+                <p className="text-[11px] text-gray-500">Receive alerts on new work inquiry calls</p>
               </div>
               <button
                 type="button"
@@ -394,6 +699,92 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               </button>
             </div>
+
+            <div className="flex items-center justify-between pt-2 border-t border-gray-100">
+              <div>
+                <p className="text-xs font-bold text-gray-800">Browser Alert Permission</p>
+                <p className="text-[11px] text-gray-500">
+                  {notifPermission === 'granted'
+                    ? 'Enabled on this browser'
+                    : notifPermission === 'denied'
+                      ? 'Blocked in browser site settings'
+                      : notifPermission === 'unsupported'
+                        ? 'In-app & Firestore banner alerts active'
+                        : 'Allow browser tray alerts for incoming inquiries'}
+                </p>
+              </div>
+              {notifPermission === 'default' && (
+                <button
+                  type="button"
+                  onClick={handleEnableBrowserAlerts}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#001F3F] text-amber-300 text-[11px] font-bold cursor-pointer hover:bg-[#002d5c]"
+                >
+                  Enable Alerts
+                </button>
+              )}
+              {notifPermission === 'granted' && (
+                <span className="text-[11px] font-bold text-emerald-600">Granted ✓</span>
+              )}
+            </div>
+
+            {/* Recent Incoming Call Alerts Feed (inside Settings, never on Profile) */}
+            {(hasActiveWorkerProfile || recentAlerts.length > 0) && (
+              <div className="pt-2 border-t border-gray-100 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">
+                    Recent Incoming Call Alerts
+                  </span>
+                  {unreadAlertsCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleMarkAllAlertsRead}
+                      className="text-[11px] font-bold text-[#001F3F] hover:text-[#FFA500] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <CheckCheck className="w-3.5 h-3.5" />
+                      <span>Mark All Read</span>
+                    </button>
+                  )}
+                </div>
+
+                {recentAlerts.length === 0 ? (
+                  <p className="text-[11px] text-gray-400 italic py-2 text-center bg-gray-50 rounded-xl border border-dashed border-gray-200">
+                    No recent incoming call alerts yet. Alerts appear here instantly when a customer calls you.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {recentAlerts.map((alert) => {
+                      const createdAt = new Date(alert.createdAt);
+                      const timeLabel = `${createdAt.toLocaleDateString([], { month: 'short', day: 'numeric' })} • ${createdAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+                      return (
+                        <div
+                          key={alert.id}
+                          className={`p-2.5 rounded-xl border text-left space-y-1 transition-all ${
+                            alert.read
+                              ? 'bg-gray-50 border-gray-200'
+                              : 'bg-amber-50/70 border-amber-300 shadow-xs'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-xs font-bold text-[#001F3F]">{alert.title}</p>
+                            {!alert.read && (
+                              <button
+                                type="button"
+                                onClick={() => handleMarkAlertRead(alert.id)}
+                                className="shrink-0 px-2 py-0.5 rounded bg-[#001F3F] text-amber-300 text-[10px] font-bold cursor-pointer hover:bg-[#002d5c]"
+                              >
+                                Mark Read
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-gray-700 leading-snug">{alert.message}</p>
+                          <p className="text-[10px] text-gray-400">{timeLabel}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

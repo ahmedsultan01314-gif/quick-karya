@@ -71,12 +71,33 @@ export async function registerForWorkerPushTokenAsync(): Promise<string | null> 
   return null;
 }
 
+export function getWebNotificationPermission(): 'granted' | 'denied' | 'default' | 'unsupported' {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+  return Notification.permission;
+}
+
+export async function requestWebNotificationPermission(): Promise<'granted' | 'denied' | 'default' | 'unsupported'> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+  try {
+    return await Notification.requestPermission();
+  } catch {
+    return Notification.permission;
+  }
+}
+
 export async function triggerIncomingWorkerLocalNotification(notif: WorkerNotification): Promise<void> {
   if (notif.id && hasNotificationIdBeenDelivered(notif.id)) {
     return;
   }
   markNotificationIdDelivered(notif.id);
   dispatchInAppBanner(notif.title, notif.message, 'call');
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([200, 100, 200]);
+    }
+  } catch {
+    // Ignore vibration errors
+  }
   if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
     try {
       new Notification(notif.title, {
@@ -123,8 +144,11 @@ export async function triggerCallWorkerNotification(
   actionType: 'call' | 'gps_share' = 'call',
   extra?: {
     workerId?: string;
+    workerCode?: string;
+    workerEmail?: string;
     userId?: string;
     customerId?: string;
+    callerEmail?: string;
     location?: string;
     pushToken?: string;
   }
@@ -154,6 +178,9 @@ export async function triggerCallWorkerNotification(
     saveWorkerNotificationToCloud({
       id: notificationId,
       workerId: extra?.workerId || `w_${cleanWorkerPhone10}`,
+      workerUserId: extra?.userId,
+      workerCode: extra?.workerCode,
+      workerEmail: extra?.workerEmail,
       workerPhone: workerPhone || `+91${cleanWorkerPhone10}`,
       workerPhoneNormalized: cleanWorkerPhone10,
       workerName: workerName || 'Artisan',
@@ -161,6 +188,7 @@ export async function triggerCallWorkerNotification(
       customerId: extra?.customerId,
       customerName: callerName,
       customerPhone: callerPhone || undefined,
+      callerEmail: extra?.callerEmail,
       actionType,
       title: workerAlertTitle,
       message: workerAlertBody,
@@ -178,6 +206,8 @@ export async function triggerCallWorkerNotification(
       body: JSON.stringify({
         notificationId,
         workerId: extra?.workerId,
+        workerCode: extra?.workerCode,
+        workerEmail: extra?.workerEmail,
         userId: extra?.userId,
         workerName,
         workerPhone,
@@ -186,6 +216,7 @@ export async function triggerCallWorkerNotification(
         customerId: extra?.customerId,
         customerName: callerName,
         customerPhone: callerPhone,
+        callerEmail: extra?.callerEmail,
         location: cleanLoc || undefined,
         actionType,
         title: workerAlertTitle,
