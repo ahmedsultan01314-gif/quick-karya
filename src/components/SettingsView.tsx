@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { AppUser, UserLocation, CallLogRecord, WorkerProfile, WorkerNotification } from '../types';
+import { AppUser, UserLocation, CallLogRecord, WorkerProfile } from '../types';
 import {
   Settings,
   Bell,
@@ -11,7 +11,6 @@ import {
   ChevronDown,
   ChevronUp,
   Check,
-  CheckCheck,
   User,
   Radio,
   Sliders,
@@ -35,18 +34,12 @@ import {
   subscribeSharedCallLogsForUser,
   CallLogViewItem
 } from '../utils/callHistory';
-import {
-  subscribeWorkerNotificationsFromCloud,
-  fetchWorkerNotificationsFromCloud,
-  markWorkerNotificationReadInCloud,
-  normalizePhone10
-} from '../firebase';
+import { normalizePhone10 } from '../firebase';
 import {
   triggerCallWorkerNotification,
   getWebNotificationPermission,
   requestWebNotificationPermission
 } from '../utils/notifications';
-import { getApiCandidateUrls } from '../config';
 
 interface SettingsViewProps {
   user: AppUser | null;
@@ -88,7 +81,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [localCallHistory, setLocalCallHistory] = useState<CallLogRecord[]>(() => getCallHistory());
   const [sharedCloudCallLogs, setSharedCloudCallLogs] = useState<CallLogRecord[]>([]);
   const [refreshingLogs, setRefreshingLogs] = useState(false);
-  const [recentAlerts, setRecentAlerts] = useState<WorkerNotification[]>([]);
   const [notifPermission, setNotifPermission] = useState<'granted' | 'denied' | 'default' | 'unsupported'>(() =>
     getWebNotificationPermission()
   );
@@ -124,64 +116,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     } catch {}
   };
 
-  const refreshSharedLogsAndAlerts = useCallback(async () => {
+  const refreshSharedLogs = useCallback(async () => {
     if (!user && !activeWorkerProfile) return;
     setRefreshingLogs(true);
     try {
       const logs = await refreshSharedCallLogsForUser(user, activeWorkerProfile);
       setSharedCloudCallLogs(logs);
-
-      const targetPhone = activeWorkerProfile?.phone || user?.phone;
-      const workerIds = [activeWorkerProfile?.id, resolvedWorkerId].filter(
-        (v): v is string => typeof v === 'string' && v.trim().length >= 2
-      );
-      const workerUserId = activeWorkerProfile?.userId || user?.id;
-      const workerEmail = activeWorkerProfile?.email || user?.email;
-
-      if (targetPhone || workerIds.length > 0 || workerUserId || workerEmail || resolvedWorkerId) {
-        const [cloudAlerts, apiAlerts] = await Promise.all([
-          fetchWorkerNotificationsFromCloud({
-            phone: targetPhone,
-            workerIds,
-            workerUserId,
-            workerEmail,
-            workerCode: resolvedWorkerId
-          }).catch(() => []),
-          (async () => {
-            const qs = new URLSearchParams();
-            if (activeWorkerProfile?.id) qs.set('workerId', activeWorkerProfile.id);
-            if (resolvedWorkerId) qs.set('workerCode', resolvedWorkerId);
-            if (workerUserId) qs.set('workerUserId', workerUserId);
-            if (workerEmail) qs.set('workerEmail', workerEmail);
-            if (targetPhone) qs.set('workerPhone', targetPhone);
-            for (const url of getApiCandidateUrls(`/api/notifications/worker-alerts?${qs.toString()}`)) {
-              try {
-                const res = await fetch(url);
-                if (res.ok) {
-                  const data = await res.json();
-                  if (Array.isArray(data)) return data as WorkerNotification[];
-                }
-              } catch {
-                // try next
-              }
-            }
-            return [] as WorkerNotification[];
-          })()
-        ]);
-        const mergedAlerts = new Map<string, WorkerNotification>();
-        [...cloudAlerts, ...apiAlerts].forEach((a) => {
-          if (a && a.id) mergedAlerts.set(a.id, a);
-        });
-        setRecentAlerts(
-          Array.from(mergedAlerts.values())
-            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-            .slice(0, 15)
-        );
-      }
     } finally {
       setRefreshingLogs(false);
     }
-  }, [user, activeWorkerProfile, resolvedWorkerId]);
+  }, [user, activeWorkerProfile]);
 
   useEffect(() => {
     setLocalCallHistory(getCallHistory());
@@ -196,40 +140,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setSharedCloudCallLogs(logs);
     });
 
-    const targetPhone = activeWorkerProfile?.phone || user?.phone;
-    const workerIds = [activeWorkerProfile?.id, resolvedWorkerId].filter(
-      (v): v is string => typeof v === 'string' && v.trim().length >= 2
-    );
-    const unsubAlerts = subscribeWorkerNotificationsFromCloud(
-      targetPhone,
-      workerIds,
-      (alerts) => {
-        setRecentAlerts((prev) => {
-          const merged = new Map<string, WorkerNotification>();
-          prev.forEach((a) => merged.set(a.id, a));
-          alerts.forEach((a) => merged.set(a.id, a));
-          return Array.from(merged.values())
-            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-            .slice(0, 15);
-        });
-      },
-      {
-        workerUserId: activeWorkerProfile?.userId || user?.id,
-        workerEmail: activeWorkerProfile?.email || user?.email,
-        workerCode: resolvedWorkerId
-      }
-    );
-
-    refreshSharedLogsAndAlerts().catch(() => {});
+    refreshSharedLogs().catch(() => {});
 
     return () => {
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener(CALL_HISTORY_UPDATED_EVENT, handleUpdate);
       }
       unsubShared();
-      unsubAlerts();
     };
-  }, [user, activeWorkerProfile, resolvedWorkerId, refreshSharedLogsAndAlerts]);
+  }, [user, activeWorkerProfile, refreshSharedLogs]);
 
   const { allLogs, incomingLogs, outgoingLogs } = useMemo(
     () => buildUnifiedCallHistoryForUser(localCallHistory, sharedCloudCallLogs, user, activeWorkerProfile),
@@ -243,11 +162,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       : callHistoryFilter === 'outgoing'
         ? outgoingLogs
         : allLogs;
-
-  const unreadAlertsCount = useMemo(
-    () => recentAlerts.filter((a) => !a.read).length,
-    [recentAlerts]
-  );
 
   const handleCallAgain = (log: CallLogViewItem) => {
     const isIncoming = log.direction === 'incoming_call';
@@ -314,20 +228,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     window.location.href = `tel:${raw}`;
   };
 
-  const handleMarkAlertRead = async (alertId: string) => {
-    setRecentAlerts((prev) =>
-      prev.map((a) => (a.id === alertId ? { ...a, read: true } : a))
-    );
-    await markWorkerNotificationReadInCloud(alertId).catch(() => {});
-  };
-
-  const handleMarkAllAlertsRead = async () => {
-    const unreadIds = recentAlerts.filter((a) => !a.read).map((a) => a.id);
-    if (unreadIds.length === 0) return;
-    setRecentAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
-    await Promise.all(unreadIds.map((id) => markWorkerNotificationReadInCloud(id).catch(() => {})));
-  };
-
   const handleEnableBrowserAlerts = async () => {
     const res = await requestWebNotificationPermission();
     setNotifPermission(res);
@@ -359,7 +259,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         }
       } catch {}
       if (onRefreshDirectory) onRefreshDirectory();
-      refreshSharedLogsAndAlerts().catch(() => {});
+      refreshSharedLogs().catch(() => {});
       setClearingCache(false);
       setClearedNotice(true);
       setTimeout(() => setClearedNotice(false), 3000);
@@ -436,7 +336,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               const nextOpen = !isCallHistoryExpanded;
               setIsCallHistoryExpanded(nextOpen);
               if (nextOpen) {
-                refreshSharedLogsAndAlerts().catch(() => {});
+                refreshSharedLogs().catch(() => {});
               }
             }}
             className="w-full p-3.5 flex items-center justify-between bg-[#001F3F] hover:bg-[#002b54] text-white transition-colors cursor-pointer"
@@ -468,7 +368,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => refreshSharedLogsAndAlerts()}
+                    onClick={() => refreshSharedLogs()}
                     className="text-[11px] font-bold text-[#001F3F] hover:text-[#FFA500] flex items-center gap-1 cursor-pointer"
                     title="Sync Call History"
                   >
@@ -640,7 +540,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </div>
 
-        {/* Notifications & Recent Incoming Call Alerts */}
+        {/* Alerts & Notification Preferences */}
         <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-xs space-y-3">
           <div className="flex items-center justify-between border-b border-gray-100 pb-2">
             <div className="flex items-center gap-2">
@@ -648,11 +548,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <h4 className="font-bold text-gray-900 text-xs uppercase tracking-wider">
                 Alerts & Notifications
               </h4>
-              {unreadAlertsCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-[#FFA500] text-[#001F3F] text-[10px] font-black">
-                  {unreadAlertsCount} New
-                </span>
-              )}
             </div>
             <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
               Real-Time Active
@@ -726,65 +621,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span className="text-[11px] font-bold text-emerald-600">Granted ✓</span>
               )}
             </div>
-
-            {/* Recent Incoming Call Alerts Feed (inside Settings, never on Profile) */}
-            {(hasActiveWorkerProfile || recentAlerts.length > 0) && (
-              <div className="pt-2 border-t border-gray-100 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold text-gray-600 uppercase tracking-wider">
-                    Recent Incoming Call Alerts
-                  </span>
-                  {unreadAlertsCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleMarkAllAlertsRead}
-                      className="text-[11px] font-bold text-[#001F3F] hover:text-[#FFA500] inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <CheckCheck className="w-3.5 h-3.5" />
-                      <span>Mark All Read</span>
-                    </button>
-                  )}
-                </div>
-
-                {recentAlerts.length === 0 ? (
-                  <p className="text-[11px] text-gray-400 italic py-2 text-center bg-gray-50 rounded-xl border border-dashed border-gray-200">
-                    No recent incoming call alerts yet. Alerts appear here instantly when a customer calls you.
-                  </p>
-                ) : (
-                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                    {recentAlerts.map((alert) => {
-                      const createdAt = new Date(alert.createdAt);
-                      const timeLabel = `${createdAt.toLocaleDateString([], { month: 'short', day: 'numeric' })} • ${createdAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-                      return (
-                        <div
-                          key={alert.id}
-                          className={`p-2.5 rounded-xl border text-left space-y-1 transition-all ${
-                            alert.read
-                              ? 'bg-gray-50 border-gray-200'
-                              : 'bg-amber-50/70 border-amber-300 shadow-xs'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="text-xs font-bold text-[#001F3F]">{alert.title}</p>
-                            {!alert.read && (
-                              <button
-                                type="button"
-                                onClick={() => handleMarkAlertRead(alert.id)}
-                                className="shrink-0 px-2 py-0.5 rounded bg-[#001F3F] text-amber-300 text-[10px] font-bold cursor-pointer hover:bg-[#002d5c]"
-                              >
-                                Mark Read
-                              </button>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-gray-700 leading-snug">{alert.message}</p>
-                          <p className="text-[10px] text-gray-400">{timeLabel}</p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         </div>
 

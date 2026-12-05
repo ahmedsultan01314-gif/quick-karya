@@ -185,6 +185,12 @@ const BLOCKED_NAME_PATTERNS: RegExp[] = [
   /\bquick\s*karya\s*member\b/i
 ];
 
+const PURGED_TEST_WORKER_NAME_PATTERNS: RegExp[] = [
+  /^\s*asraf\s+gamer\s*$/i,
+  /^\s*jahidul\s*$/i,
+  /^\s*najmul\s+m\.?\s*$/i
+];
+
 const BLOCKED_ID_PATTERNS: RegExp[] = [
   /(^|[-_])(demo|test|mock|dummy|sample|fake|sandbox)([-_]|$)/i,
   /^google_native_/i
@@ -300,7 +306,11 @@ export function isMockOrTestProfile(profile: {
   if (lowerWorkerId && BLOCKED_ID_PATTERNS.some((re) => re.test(lowerWorkerId))) {
     return true;
   }
-  if (cleanName && BLOCKED_NAME_PATTERNS.some((re) => re.test(cleanName))) {
+  if (
+    cleanName &&
+    (BLOCKED_NAME_PATTERNS.some((re) => re.test(cleanName)) ||
+      PURGED_TEST_WORKER_NAME_PATTERNS.some((re) => re.test(cleanName)))
+  ) {
     return true;
   }
   if (cleanEmail && BLOCKED_EMAIL_PATTERNS.some((re) => re.test(cleanEmail))) {

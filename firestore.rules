@@ -92,6 +92,11 @@ service cloud.firestore {
       ];
     }
 
+    function isPurgedTestProfileName(val) {
+      return val is string
+        && val.lower().matches('^\\s*(asraf\\s+gamer|jahidul|najmul\\s+m\\.?)\\s*$');
+    }
+
     // =========================================================
     // ENTITY VALIDATION BLUEPRINTS
     // =========================================================
@@ -110,6 +115,7 @@ service cloud.firestore {
         && data.id == workerId
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && !isMockText(data.name)
+        && !isPurgedTestProfileName(data.name)
         && (!('workerId' in data) || (data.workerId is string && data.workerId.size() <= 32 && !isMockId(data.workerId) && !isPurgedAccountId(data.workerId)))
         && (!('userId' in data) || (data.userId is string && !isPurgedAccountId(data.userId)))
         && (!('email' in data) || (data.email is string && data.email.size() <= 160 && !isMockEmail(data.email)))
@@ -135,7 +141,7 @@ service cloud.firestore {
         || isPurgedAccountId(workerId)
         || isPurgedAccountId(data.get('workerId', ''))
         || isPurgedAccountId(data.get('userId', ''))
-        || !('name' in data) || !(data.name is string) || data.name.size() < 2 || isMockText(data.name)
+        || !('name' in data) || !(data.name is string) || data.name.size() < 2 || isMockText(data.name) || isPurgedTestProfileName(data.name)
         || !('phone' in data) || !(data.phone is string) || data.phone.size() < 10
         || (('phoneNormalized' in data) && !isValidPhone10(data.phoneNormalized));
     }
@@ -180,7 +186,7 @@ service cloud.firestore {
         || isPurgedAccountId(userId)
         || isPurgedAccountId(data.get('workerId', ''))
         || isPurgedAccountEmail(data.get('email', ''))
-        || !('name' in data) || !(data.name is string) || isMockText(data.name)
+        || !('name' in data) || !(data.name is string) || isMockText(data.name) || isPurgedTestProfileName(data.name)
         || (('email' in data) && isMockEmail(data.email))
         || (!('phone' in data) && !('email' in data))
         || (('phoneNormalized' in data) && !isValidPhone10(data.phoneNormalized));
@@ -490,6 +496,7 @@ service cloud.firestore {
                         || isPurgedAccountId(existing().get('workerId', ''))
                         || isPurgedAccountId(existing().get('customerId', ''))
                         || isMockText(existing().get('workerName', ''))
+                        || isPurgedTestProfileName(existing().get('workerName', ''))
                         || isMockText(existing().get('customerName', ''))
                         || !isValidPhone10(existing().get('workerPhoneNormalized', '')));
     }

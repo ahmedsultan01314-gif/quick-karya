@@ -94,6 +94,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       } catch {}
 
       setVerifiedUser(appUser);
+      setSelectedRole('customer');
       setStep('role_selection');
       setError(null);
     } catch (err: any) {
@@ -139,6 +140,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       } catch {}
 
       setVerifiedUser(appUser);
+      setSelectedRole('customer');
       setStep('role_selection');
       setError(null);
     } catch (err: any) {
@@ -182,24 +184,32 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   return (
     <div
       id="startup-auth-overlay"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"
     >
       <div
         id="startup-auth-card"
-        className="w-full max-w-sm bg-white rounded-3xl shadow-2xl overflow-hidden border border-gray-200 flex flex-col animate-in fade-in zoom-in-95 duration-200 my-auto"
+        className="w-full max-w-sm max-h-[calc(100dvh-1.5rem)] overflow-y-auto bg-white rounded-3xl shadow-2xl border border-gray-200 flex flex-col animate-in fade-in zoom-in-95 duration-200 my-auto"
       >
         {/* Brand Header with Running Technician Emblem & DIRECT ARTISAN CALL DIRECTORY */}
-        <div className="bg-[#001F3F] p-6 text-white text-center relative border-b-2 border-amber-500">
+        <div
+          className={`bg-[#001F3F] text-white text-center relative border-b-2 border-amber-500 shrink-0 ${
+            step === 'role_selection' ? 'px-5 py-3.5 sm:p-5' : 'p-5 sm:p-6'
+          }`}
+        >
           {!forceLogin && (
             <button
               onClick={onClose}
-              className="absolute top-4 right-4 text-amber-300 hover:text-white p-1 rounded-full cursor-pointer text-sm"
+              className="absolute top-3.5 right-3.5 text-amber-300 hover:text-white p-1 rounded-full cursor-pointer text-sm"
             >
               ✕
             </button>
           )}
 
-          <div className="w-16 h-16 rounded-full bg-gradient-to-br from-amber-400 to-amber-600 p-0.5 mx-auto mb-2 shadow-lg ring-2 ring-amber-400/50">
+          <div
+            className={`rounded-full bg-gradient-to-br from-amber-400 to-amber-600 p-0.5 mx-auto shadow-lg ring-2 ring-amber-400/50 ${
+              step === 'role_selection' ? 'w-12 h-12 mb-1.5' : 'w-16 h-16 mb-2'
+            }`}
+          >
             <img
               src="/assets/icon.png"
               alt="Quick Karya Official Running Technician Emblem"
@@ -207,22 +217,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             />
           </div>
 
-          <h3 className="text-xl font-black tracking-tight text-white">Quick Karya</h3>
-          <p className="text-[11px] font-black uppercase tracking-wider text-amber-400 mt-1">
+          <h3 className="text-lg sm:text-xl font-black tracking-tight text-white">Quick Karya</h3>
+          <p className="text-[10.5px] sm:text-[11px] font-black uppercase tracking-wider text-amber-400 mt-0.5">
             DIRECT ARTISAN CALL DIRECTORY
           </p>
-          <div className="mt-2 flex items-center justify-center gap-2">
-            <span className="text-[10px] bg-white/10 text-amber-300 px-2 py-0.5 rounded-full font-semibold border border-amber-400/30">
-              ⚡ 100% Free Contact
-            </span>
-            <span className="text-[10px] bg-white/10 text-amber-300 px-2 py-0.5 rounded-full font-semibold border border-amber-400/30">
-              🔒 No Password / OTP
-            </span>
-          </div>
+          {step === 'google_sign_in' && (
+            <div className="mt-2 flex items-center justify-center gap-2">
+              <span className="text-[10px] bg-white/10 text-amber-300 px-2 py-0.5 rounded-full font-semibold border border-amber-400/30">
+                ⚡ 100% Free Contact
+              </span>
+              <span className="text-[10px] bg-white/10 text-amber-300 px-2 py-0.5 rounded-full font-semibold border border-amber-400/30">
+                🔒 No Password / OTP
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Content Form */}
-        <div className="p-6 space-y-4">
+        <div className={step === 'role_selection' ? 'p-4 sm:p-5 space-y-3' : 'p-5 sm:p-6 space-y-4'}>
           {error && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
@@ -421,10 +433,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
           {/* STEP 2: Role Selection (Customer vs Worker) */}
           {step === 'role_selection' && verifiedUser && (
-            <div className="space-y-4 animate-in fade-in duration-200">
+            <div className="space-y-3 animate-in fade-in duration-200">
               <div className="text-center">
                 {verifiedUser.profilePhoto ? (
-                  <div className="w-14 h-14 rounded-full mx-auto mb-2 p-0.5 border-2 border-amber-400 overflow-hidden shadow-md">
+                  <div className="w-12 h-12 rounded-full mx-auto mb-1.5 p-0.5 border-2 border-amber-400 overflow-hidden shadow-md">
                     <img
                       src={verifiedUser.profilePhoto}
                       alt={verifiedUser.name}
@@ -432,8 +444,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     />
                   </div>
                 ) : (
-                  <span className="w-12 h-12 rounded-full bg-amber-100 text-[#001F3F] inline-flex items-center justify-center mb-2">
-                    <CheckCircle2 className="w-7 h-7" />
+                  <span className="w-11 h-11 rounded-full bg-amber-100 text-[#001F3F] inline-flex items-center justify-center mb-1.5">
+                    <CheckCircle2 className="w-6 h-6" />
                   </span>
                 )}
                 <h4 className="text-sm font-bold text-gray-900">
@@ -449,9 +461,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedRole('customer')}
-                  className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+                  className={`w-full p-3 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-start gap-3 ${
                     selectedRole === 'customer'
-                      ? 'border-[#001F3F] bg-blue-50/70 shadow-xs ring-1 ring-[#001F3F]'
+                      ? 'border-[#001F3F] bg-blue-50/70 shadow-sm'
                       : 'border-gray-200 bg-gray-50 hover:bg-gray-100'
                   }`}
                 >
@@ -465,10 +477,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <Users className="w-5 h-5" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-gray-900">I am a Customer</span>
                       {selectedRole === 'customer' && (
-                        <span className="text-[#001F3F] font-bold text-xs">✓ Selected</span>
+                        <span className="text-[#001F3F] bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md font-bold text-[10.5px] shrink-0">
+                          ✓ Selected
+                        </span>
                       )}
                     </div>
                     <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
@@ -481,9 +495,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedRole('worker')}
-                  className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+                  className={`w-full p-3 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-start gap-3 ${
                     selectedRole === 'worker'
-                      ? 'border-[#001F3F] bg-amber-50/70 shadow-xs ring-1 ring-amber-500'
+                      ? 'border-[#001F3F] bg-amber-50/80 shadow-sm'
                       : 'border-gray-200 bg-gray-50 hover:bg-gray-100'
                   }`}
                 >
@@ -497,10 +511,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <Briefcase className="w-5 h-5" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-gray-900">I am an Artisan / Worker</span>
                       {selectedRole === 'worker' && (
-                        <span className="text-[#001F3F] font-bold text-xs">✓ Selected</span>
+                        <span className="text-[#001F3F] bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md font-bold text-[10.5px] shrink-0">
+                          ✓ Selected
+                        </span>
                       )}
                     </div>
                     <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
@@ -512,15 +528,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <button
                 type="button"
+                id="btn-confirm-role-continue"
                 onClick={handleConfirmRole}
                 disabled={loading}
-                className="w-full py-3.5 bg-[#001F3F] hover:bg-[#002e5d] active:bg-[#00162e] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 mt-2"
+                className="w-full py-3.5 bg-[#001F3F] hover:bg-[#002e5d] active:bg-[#00162e] text-[#FFD700] border-2 border-[#FFA500] text-xs font-extrabold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 mt-1"
               >
-                {loading
-                  ? 'Configuring Profile...'
-                  : selectedRole === 'worker'
-                  ? 'Continue to Worker Registration →'
-                  : 'Start Browsing Directory →'}
+                {loading ? 'Configuring Profile...' : 'OK, Continue →'}
               </button>
             </div>
           )}

@@ -48,7 +48,6 @@ import {
   UserRole,
   WorkerReview,
   CallLogRecord,
-  WorkerNotification,
   DriverSubCategory,
   DriverVehicleType
 } from './src/types';
@@ -74,9 +73,7 @@ import {
   signInWithEmail,
   signUpWithEmail,
   sanitizeWorkPhotos,
-  subscribeWorkerNotificationsFromCloud,
-  fetchWorkerNotificationsFromCloud,
-  markWorkerNotificationReadInCloud
+  subscribeWorkerNotificationsFromCloud
 } from './src/firebase';
 import {
   configureNativeGoogleSignIn,
@@ -343,6 +340,8 @@ function NativeApp() {
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authStep, setAuthStep] = useState<'google_sign_in' | 'role_selection'>('google_sign_in');
+  const [selectedAuthRole, setSelectedAuthRole] = useState<UserRole>('customer');
+  const [roleConfirmLoading, setRoleConfirmLoading] = useState(false);
   const [loginName, setLoginName] = useState('');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPhone, setLoginPhone] = useState('');
@@ -423,7 +422,6 @@ function NativeApp() {
   const [sharedCloudCallLogs, setSharedCloudCallLogs] = useState<CallLogRecord[]>([]);
   const [callHistoryFilter, setCallHistoryFilter] = useState<'all' | 'incoming' | 'outgoing'>('all');
   const [refreshingSharedLogs, setRefreshingSharedLogs] = useState(false);
-  const [workerAlerts, setWorkerAlerts] = useState<WorkerNotification[]>([]);
   const [nativePushPermStatus, setNativePushPermStatus] = useState<'granted' | 'denied' | 'undetermined'>('undetermined');
   const backfilledWorkerIdentityRef = useRef<string | null>(null);
   const [isSettingsCallHistoryExpanded, setIsSettingsCallHistoryExpanded] = useState(false);
@@ -671,6 +669,8 @@ function NativeApp() {
       }
 
       await saveUserToCloud(verifiedUserObj).catch((e) => console.warn('Firestore user save notice:', e));
+      setSelectedAuthRole(verifiedUserObj.role === 'worker' ? 'worker' : 'customer');
+      setRoleConfirmLoading(false);
       setAuthStep('role_selection');
     } catch (err: any) {
       if (!err?.isCancelled) {
@@ -749,6 +749,8 @@ function NativeApp() {
 
       await saveUserToCloud(userObj).catch((e) => console.warn('Firestore user save notice:', e));
 
+      setSelectedAuthRole(userObj.role === 'worker' ? 'worker' : 'customer');
+      setRoleConfirmLoading(false);
       setAuthStep('role_selection');
     } catch (err: any) {
       setAuthError(err?.message || 'Authentication failed. Please verify credentials.');
@@ -758,8 +760,10 @@ function NativeApp() {
   };
 
   const handleConfirmRole = async (role: UserRole) => {
-    if (!pendingVerifiedUser) return;
-    const workerId =
+    if (!pendingVerifiedUser || roleConfirmLoading) return;
+    setRoleConfirmLoading(true);
+    try {
+      const workerId =
       role === 'worker'
         ? pendingVerifiedUser.workerId || `QK-${Math.floor(10000 + Math.random() * 90000)}`
         : undefined;
@@ -817,6 +821,9 @@ function NativeApp() {
     } else {
       setActiveTab('home');
     }
+    } finally {
+      setRoleConfirmLoading(false);
+    }
   };
 
   const handleLogout = async () => {
@@ -841,6 +848,8 @@ function NativeApp() {
     setLoginEmail('');
     setRegWorkPhotos([]);
     setLightboxPhotoUri(null);
+    setSelectedAuthRole('customer');
+    setRoleConfirmLoading(false);
     setAuthStep('google_sign_in');
     setIsAuthModalOpen(true);
   };
@@ -1290,12 +1299,9 @@ function NativeApp() {
     };
   }, [currentUser?.id, currentUser?.phone, currentUser?.email, currentUser?.workerId, currentUser?.pushToken, regPhone, workers.length]);
 
-  // Real-time incoming work call & inquiry notification delivery + Settings alert inbox
+  // Real-time incoming work call & inquiry notification delivery (no message inbox)
   useEffect(() => {
-    if (!currentUser) {
-      setWorkerAlerts([]);
-      return;
-    }
+    if (!currentUser) return;
     const cleanUserPhone = normalizePhone10(currentUser.phone || regPhone);
     const matchedWorker = findMatchingWorkerForUser(workers, currentUser, regPhone);
     const targetPhone = matchedWorker?.phone || cleanUserPhone;
@@ -1325,7 +1331,6 @@ function NativeApp() {
       targetPhone,
       candidateWorkerIds,
       (notifications) => {
-        setWorkerAlerts(notifications.slice(0, 15));
         for (const notif of notifications) {
           if (!notif || !notif.id || notif.read) continue;
           if (seenWorkerNotifIdsRef.current.has(notif.id) || hasNotificationIdBeenDelivered(notif.id)) {
@@ -1358,68 +1363,16 @@ function NativeApp() {
     [workers, currentUser, regPhone]
   );
 
-  const syncSharedLogsAndAlerts = useCallback(async () => {
+  const syncSharedCallLogs = useCallback(async () => {
     if (!currentUser && !matchedWorkerForSharedLogs) return;
     setRefreshingSharedLogs(true);
     try {
       const logs = await refreshSharedCallLogsForUser(currentUser, matchedWorkerForSharedLogs);
       setSharedCloudCallLogs(logs);
-
-      const targetPhone = matchedWorkerForSharedLogs?.phone || currentUser?.phone || regPhone;
-      const workerIds = [
-        matchedWorkerForSharedLogs?.id,
-        matchedWorkerForSharedLogs?.workerId,
-        currentUser?.workerId
-      ].filter((v): v is string => typeof v === 'string' && v.trim().length >= 2);
-      const workerUserId = matchedWorkerForSharedLogs?.userId || currentUser?.id;
-      const workerEmail = matchedWorkerForSharedLogs?.email || currentUser?.email;
-      const workerCode = matchedWorkerForSharedLogs?.workerId || currentUser?.workerId;
-
-      const [cloudAlerts, apiAlerts] = await Promise.all([
-        fetchWorkerNotificationsFromCloud({
-          phone: targetPhone,
-          workerIds,
-          workerUserId,
-          workerEmail,
-          workerCode
-        }).catch(() => []),
-        (async () => {
-          const qs = new URLSearchParams();
-          if (matchedWorkerForSharedLogs?.id) qs.set('workerId', matchedWorkerForSharedLogs.id);
-          if (workerCode) qs.set('workerCode', workerCode);
-          if (workerUserId) qs.set('workerUserId', workerUserId);
-          if (workerEmail) qs.set('workerEmail', workerEmail);
-          if (targetPhone) qs.set('workerPhone', targetPhone);
-          for (const url of getApiCandidateUrls(`/api/notifications/worker-alerts?${qs.toString()}`)) {
-            try {
-              const res = await fetch(url);
-              if (res.ok) {
-                const data = await res.json();
-                if (Array.isArray(data)) return data as WorkerNotification[];
-              }
-            } catch {
-              // try next candidate
-            }
-          }
-          return [] as WorkerNotification[];
-        })()
-      ]);
-
-      const merged = new Map<string, WorkerNotification>();
-      [...cloudAlerts, ...apiAlerts].forEach((a) => {
-        if (a && a.id) merged.set(a.id, a);
-      });
-      if (merged.size > 0) {
-        setWorkerAlerts(
-          Array.from(merged.values())
-            .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-            .slice(0, 15)
-        );
-      }
     } finally {
       setRefreshingSharedLogs(false);
     }
-  }, [currentUser, matchedWorkerForSharedLogs, regPhone]);
+  }, [currentUser, matchedWorkerForSharedLogs]);
 
   useEffect(() => {
     if (!currentUser && !matchedWorkerForSharedLogs) {
@@ -1429,17 +1382,17 @@ function NativeApp() {
     const unsub = subscribeSharedCallLogsForUser(currentUser, matchedWorkerForSharedLogs, (logs) => {
       setSharedCloudCallLogs(logs);
     });
-    syncSharedLogsAndAlerts().catch(() => {});
+    syncSharedCallLogs().catch(() => {});
     return () => {
       unsub();
     };
-  }, [currentUser?.id, currentUser?.email, currentUser?.phone, matchedWorkerForSharedLogs?.id, syncSharedLogsAndAlerts]);
+  }, [currentUser?.id, currentUser?.email, currentUser?.phone, matchedWorkerForSharedLogs?.id, syncSharedCallLogs]);
 
   useEffect(() => {
     if (activeTab === 'settings') {
-      syncSharedLogsAndAlerts().catch(() => {});
+      syncSharedCallLogs().catch(() => {});
     }
-  }, [activeTab, syncSharedLogsAndAlerts]);
+  }, [activeTab, syncSharedCallLogs]);
 
   // Handle hardware Back button on Android smoothly without abrupt app exit
   useEffect(() => {
@@ -2475,10 +2428,6 @@ function NativeApp() {
       : callHistoryFilter === 'outgoing'
         ? unifiedCallHistory.outgoingLogs
         : unifiedCallHistory.allLogs;
-  const unreadWorkerAlertsCount = useMemo(
-    () => workerAlerts.filter((a) => !a.read).length,
-    [workerAlerts]
-  );
   const customerIdSeed = currentUser?.id || currentUser?.email || regPhone || '799001';
   const customerAccountId = `QK-CUST-${Math.abs(
     customerIdSeed.split('').reduce((a, b) => a + b.charCodeAt(0), 10000)
@@ -4073,7 +4022,7 @@ function NativeApp() {
                   const nextOpen = !isSettingsCallHistoryExpanded;
                   setIsSettingsCallHistoryExpanded(nextOpen);
                   if (nextOpen) {
-                    syncSharedLogsAndAlerts().catch(() => {});
+                    syncSharedCallLogs().catch(() => {});
                   }
                 }}
                 style={styles.collapsibleCallToggleBtn}
@@ -4091,7 +4040,7 @@ function NativeApp() {
                 <View style={{ marginTop: 10 }}>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <TouchableOpacity
-                      onPress={() => syncSharedLogsAndAlerts()}
+                      onPress={() => syncSharedCallLogs()}
                       style={{ paddingVertical: 2, paddingHorizontal: 6 }}
                     >
                       <Text style={{ fontSize: 11, color: '#001F3F', fontWeight: 'bold' }}>
@@ -4323,24 +4272,15 @@ function NativeApp() {
               )}
             </View>
 
-            {/* Notification & Call Alerts Settings + Recent Incoming Alerts Feed */}
+            {/* Notification & Call Alerts Settings */}
             <View style={styles.settingsCard}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                 <Text style={[styles.settingsSectionTitle, { marginBottom: 0 }]}>
                   ALERTS &amp; NOTIFICATIONS
                 </Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  {unreadWorkerAlertsCount > 0 && (
-                    <View style={{ backgroundColor: '#FFA500', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 10 }}>
-                      <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#001F3F' }}>
-                        {unreadWorkerAlertsCount} New
-                      </Text>
-                    </View>
-                  )}
-                  <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#15803d' }}>
-                    ● LIVE
-                  </Text>
-                </View>
+                <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#15803d' }}>
+                  ● LIVE
+                </Text>
               </View>
 
               <View style={styles.settingsRow}>
@@ -4386,75 +4326,6 @@ function NativeApp() {
                 </View>
                 <Text style={styles.settingsToggleOn}>ACTIVE ✓</Text>
               </View>
-
-              {(hasActiveWorkerProfile || workerAlerts.length > 0) && (
-                <>
-                  <View style={styles.settingsDivider} />
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                    <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#4b5563', textTransform: 'uppercase' }}>
-                      Recent Incoming Call Alerts
-                    </Text>
-                    {unreadWorkerAlertsCount > 0 && (
-                      <TouchableOpacity
-                        onPress={async () => {
-                          const unreadIds = workerAlerts.filter((a) => !a.read).map((a) => a.id);
-                          setWorkerAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
-                          await Promise.all(unreadIds.map((id) => markWorkerNotificationReadInCloud(id).catch(() => {})));
-                        }}
-                      >
-                        <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#001F3F' }}>
-                          ✓ Mark All Read
-                        </Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
-
-                  {workerAlerts.length === 0 ? (
-                    <Text style={{ fontSize: 11, color: '#9ca3af', textAlign: 'center', paddingVertical: 8 }}>
-                      No incoming call alerts yet. When a customer calls you, it appears here immediately.
-                    </Text>
-                  ) : (
-                    <View style={{ gap: 8 }}>
-                      {workerAlerts.slice(0, 10).map((alert) => (
-                        <View
-                          key={alert.id}
-                          style={{
-                            padding: 10,
-                            borderRadius: 10,
-                            borderWidth: 1,
-                            borderColor: alert.read ? '#e5e7eb' : '#FFA500',
-                            backgroundColor: alert.read ? '#f9fafb' : '#FFFBEB'
-                          }}
-                        >
-                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                            <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#001F3F', flex: 1 }}>
-                              {alert.title}
-                            </Text>
-                            {!alert.read && (
-                              <TouchableOpacity
-                                onPress={() => {
-                                  setWorkerAlerts((prev) =>
-                                    prev.map((a) => (a.id === alert.id ? { ...a, read: true } : a))
-                                  );
-                                  markWorkerNotificationReadInCloud(alert.id).catch(() => {});
-                                }}
-                                style={{ backgroundColor: '#001F3F', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}
-                              >
-                                <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#FFD700' }}>Mark Read</Text>
-                              </TouchableOpacity>
-                            )}
-                          </View>
-                          <Text style={{ fontSize: 11, color: '#374151', marginTop: 3 }}>{alert.message}</Text>
-                          <Text style={{ fontSize: 10, color: '#9ca3af', marginTop: 3 }}>
-                            {new Date(alert.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' })} •{' '}
-                            {new Date(alert.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
-                </>
-              )}
             </View>
 
             {/* Location & GPS Sharing Preferences */}
@@ -4722,12 +4593,26 @@ function NativeApp() {
         <SafeAreaView style={styles.authGateContainer} edges={['top', 'bottom', 'left', 'right']}>
           <StatusBar style="light" backgroundColor="#001F3F" translucent={false} />
           <ScrollView
-            contentContainerStyle={styles.authGateScroll}
+            contentContainerStyle={[
+              styles.authGateScroll,
+              authStep === 'role_selection' && styles.authGateScrollRole
+            ]}
             keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
           >
             {/* Top Hero Brand Header */}
-            <View style={styles.authHeroHeader}>
-              <View style={styles.authLogoBadge}>
+            <View
+              style={[
+                styles.authHeroHeader,
+                authStep === 'role_selection' && styles.authHeroHeaderCompact
+              ]}
+            >
+              <View
+                style={[
+                  styles.authLogoBadge,
+                  authStep === 'role_selection' && styles.authLogoBadgeCompact
+                ]}
+              >
                 <Image
                   source={require('./assets/icon.png')}
                   style={styles.authLogoImg}
@@ -4738,10 +4623,12 @@ function NativeApp() {
               <Text style={styles.authAppSubtitle}>
                 DIRECT ARTISAN CALL DIRECTORY
               </Text>
-              <View style={styles.authTrustBadgeRow}>
-                <Text style={styles.authTrustBadge}>⚡ 100% Free Contact</Text>
-                <Text style={styles.authTrustBadge}>🔒 No Middlemen</Text>
-              </View>
+              {authStep === 'google_sign_in' && (
+                <View style={styles.authTrustBadgeRow}>
+                  <Text style={styles.authTrustBadge}>⚡ 100% Free Contact</Text>
+                  <Text style={styles.authTrustBadge}>🔒 No Middlemen</Text>
+                </View>
+              )}
             </View>
 
             {/* Step 1: Modern Continue with Google */}
@@ -4924,10 +4811,10 @@ function NativeApp() {
               </View>
             )}
 
-            {/* Step 2: Role Selection (Customer vs Worker) */}
+            {/* Step 2: Two-Step Role Selection (Select Card -> Continue Button) */}
             {authStep === 'role_selection' && (
-              <View style={styles.authCard}>
-                <View style={styles.authCardHeader}>
+              <View style={[styles.authCard, styles.authRoleCard]}>
+                <View style={styles.authRoleHeaderCenter}>
                   {pendingVerifiedUser?.profilePhoto && (
                     <View style={styles.authGoogleAvatarPreview}>
                       <Image
@@ -4937,51 +4824,96 @@ function NativeApp() {
                       />
                     </View>
                   )}
-                  <View style={styles.authVerifiedPill}>
+                  <View style={[styles.authVerifiedPill, { alignSelf: 'center' }]}>
                     <Text style={styles.authVerifiedPillText}>
                       {pendingVerifiedUser?.authProvider === 'email'
                         ? '✓ Email Account Verified'
                         : '✓ Google Account Linked'}
                     </Text>
                   </View>
-                  <Text style={styles.authCardTitle}>Choose Your Role</Text>
-                  <Text style={styles.authCardSubtitle}>
-                    Welcome, {pendingVerifiedUser?.name || 'Member'}! How would you like to use Quick Karya?
+                  <Text style={[styles.authCardTitle, { textAlign: 'center', fontSize: 18 }]}>
+                    Welcome, {pendingVerifiedUser?.name || 'Member'}!
+                  </Text>
+                  <Text style={[styles.authCardSubtitle, { textAlign: 'center' }]}>
+                    {pendingVerifiedUser?.email ? `${pendingVerifiedUser.email} • ` : ''}
+                    Choose how you wish to proceed:
                   </Text>
                 </View>
 
                 {/* Option 1: Customer */}
                 <TouchableOpacity
-                  style={styles.authRoleOption}
-                  onPress={() => handleConfirmRole('customer')}
+                  activeOpacity={0.85}
+                  style={[
+                    styles.authRoleOption,
+                    selectedAuthRole === 'customer' && styles.authRoleOptionSelectedCustomer
+                  ]}
+                  onPress={() => setSelectedAuthRole('customer')}
                 >
-                  <View style={styles.authRoleIconBox}>
+                  <View
+                    style={[
+                      styles.authRoleIconBox,
+                      selectedAuthRole === 'customer' && styles.authRoleIconBoxActive
+                    ]}
+                  >
                     <Text style={styles.authRoleIconText}>🔍</Text>
                   </View>
                   <View style={styles.authRoleInfo}>
-                    <Text style={styles.authRoleTitle}>Customer / ग्राहक</Text>
+                    <View style={styles.authRoleTitleRow}>
+                      <Text style={styles.authRoleTitle}>I am a Customer</Text>
+                      {selectedAuthRole === 'customer' && (
+                        <View style={styles.authRoleSelectedBadge}>
+                          <Text style={styles.authRoleSelectedBadgeText}>✓ Selected</Text>
+                        </View>
+                      )}
+                    </View>
                     <Text style={styles.authRoleDesc}>
-                      Browse local plumbers, electricians, drivers & call workers directly.
+                      Browse local plumbers, electricians, drivers &amp; call workers directly.
                     </Text>
-                    <Text style={styles.authRoleAction}>Join as Customer →</Text>
                   </View>
                 </TouchableOpacity>
 
                 {/* Option 2: Artisan / Worker */}
                 <TouchableOpacity
-                  style={[styles.authRoleOption, styles.authRoleOptionWorker]}
-                  onPress={() => handleConfirmRole('worker')}
+                  activeOpacity={0.85}
+                  style={[
+                    styles.authRoleOption,
+                    selectedAuthRole === 'worker' && styles.authRoleOptionSelectedWorker
+                  ]}
+                  onPress={() => setSelectedAuthRole('worker')}
                 >
-                  <View style={[styles.authRoleIconBox, styles.authRoleIconBoxWorker]}>
+                  <View
+                    style={[
+                      styles.authRoleIconBox,
+                      selectedAuthRole === 'worker' && styles.authRoleIconBoxActive
+                    ]}
+                  >
                     <Text style={styles.authRoleIconText}>🛠️</Text>
                   </View>
                   <View style={styles.authRoleInfo}>
-                    <Text style={styles.authRoleTitle}>Artisan / Worker / कारीगर</Text>
+                    <View style={styles.authRoleTitleRow}>
+                      <Text style={styles.authRoleTitle}>I am an Artisan / Worker</Text>
+                      {selectedAuthRole === 'worker' && (
+                        <View style={styles.authRoleSelectedBadge}>
+                          <Text style={styles.authRoleSelectedBadgeText}>✓ Selected</Text>
+                        </View>
+                      )}
+                    </View>
                     <Text style={styles.authRoleDesc}>
-                      Register your artisan skills to get permanent Worker ID & receive direct calls.
+                      Register your skills to get a permanent Worker ID &amp; receive direct calls.
                     </Text>
-                    <Text style={styles.authRoleActionWorker}>Join as Worker / Register →</Text>
                   </View>
+                </TouchableOpacity>
+
+                {/* Primary Confirmation Button */}
+                <TouchableOpacity
+                  activeOpacity={0.88}
+                  style={[styles.authRoleContinueBtn, roleConfirmLoading && styles.authBtnDisabled]}
+                  disabled={roleConfirmLoading}
+                  onPress={() => handleConfirmRole(selectedAuthRole)}
+                >
+                  <Text style={styles.authRoleContinueBtnText}>
+                    {roleConfirmLoading ? 'Configuring Profile...' : 'OK, Continue →'}
+                  </Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -7731,9 +7663,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 20
   },
+  authGateScrollRole: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    paddingBottom: 24
+  },
   authHeroHeader: {
     alignItems: 'center',
     marginBottom: 20
+  },
+  authHeroHeaderCompact: {
+    marginBottom: 12
   },
   authLogoBadge: {
     width: 68,
@@ -7746,6 +7686,12 @@ const styles = StyleSheet.create({
     borderColor: '#FFA500',
     overflow: 'hidden',
     marginBottom: 10
+  },
+  authLogoBadgeCompact: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    marginBottom: 6
   },
   authLogoText: {
     color: '#ffffff',
@@ -8476,48 +8422,108 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#001F3F'
   },
+  authRoleCard: {
+    padding: 16
+  },
+  authRoleHeaderCenter: {
+    alignItems: 'center',
+    marginBottom: 14
+  },
   authRoleOption: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 14,
+    padding: 12,
     borderRadius: 14,
-    borderWidth: 1.5,
+    borderWidth: 2,
     borderColor: '#e5e7eb',
     backgroundColor: '#f9fafb',
-    marginBottom: 12,
+    marginBottom: 10,
     gap: 12
+  },
+  authRoleOptionSelectedCustomer: {
+    borderColor: '#001F3F',
+    backgroundColor: '#EFF6FF'
+  },
+  authRoleOptionSelectedWorker: {
+    borderColor: '#001F3F',
+    backgroundColor: '#FFFBEB'
   },
   authRoleOptionWorker: {
     borderColor: '#FFE082',
     backgroundColor: '#f0fdf4'
   },
   authRoleIconBox: {
-    width: 46,
-    height: 46,
+    width: 42,
+    height: 42,
     borderRadius: 12,
     backgroundColor: '#e5e7eb',
     justifyContent: 'center',
     alignItems: 'center'
   },
+  authRoleIconBoxActive: {
+    backgroundColor: '#001F3F'
+  },
   authRoleIconBoxWorker: {
     backgroundColor: '#dcfce7'
   },
   authRoleIconText: {
-    fontSize: 22
+    fontSize: 20
   },
   authRoleInfo: {
     flex: 1
   },
+  authRoleTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6
+  },
   authRoleTitle: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '800',
-    color: '#111827'
+    color: '#111827',
+    flexShrink: 1
+  },
+  authRoleSelectedBadge: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6
+  },
+  authRoleSelectedBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#001F3F'
   },
   authRoleDesc: {
     fontSize: 11,
     color: '#6b7280',
-    marginTop: 2,
+    marginTop: 3,
     lineHeight: 15
+  },
+  authRoleContinueBtn: {
+    width: '100%',
+    backgroundColor: '#001F3F',
+    borderWidth: 1.5,
+    borderColor: '#FFA500',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 6,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    elevation: 4
+  },
+  authRoleContinueBtnText: {
+    color: '#FFD700',
+    fontSize: 14,
+    fontWeight: '900',
+    letterSpacing: 0.3
   },
   authRoleAction: {
     fontSize: 12,

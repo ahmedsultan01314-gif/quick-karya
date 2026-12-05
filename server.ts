@@ -26,8 +26,6 @@ import {
   saveServiceRequestToCloud,
   fetchUserRequests,
   saveWorkerNotificationToCloud,
-  fetchWorkerNotificationsFromCloud,
-  markWorkerNotificationReadInCloud,
   fetchUserCallLogsFromCloud
 } from './src/firebase';
 import { scopeWorkersByArea } from './src/utils/geo';
@@ -52,9 +50,8 @@ app.use((req, res, next) => {
 
 // Cloud-synced worker storage with in-memory cache
 let workers: WorkerProfile[] = [];
-// In-memory call logs & worker notification caches
+// In-memory call logs cache
 let serverCallLogs: CallLogRecord[] = [];
-let serverWorkerNotifications: WorkerNotification[] = [];
 
 // Real-time synchronization from Cloud Firestore
 try {
@@ -888,14 +885,7 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
         }
       : null;
 
-  if (notifRecord) {
-    serverWorkerNotifications = [
-      notifRecord,
-      ...serverWorkerNotifications.filter((n) => n.id !== notifRecord.id)
-    ].slice(0, 100);
-  }
-
-  // Emit real-time Firestore signal so active worker devices receive the tray alert and Settings alert feed
+  // Emit real-time Firestore signal so active worker devices receive the tray alert
   let cloudSignalDispatched = false;
   if (!skipFirestoreWrite && notifRecord) {
     try {
@@ -1095,73 +1085,6 @@ app.post('/api/notifications/notify-worker', async (req, res) => {
     notificationTitle,
     notificationMessage: notificationBody
   });
-});
-
-// Get incoming work inquiry alerts for a worker (merged in-memory + Cloud Firestore)
-app.get('/api/notifications/worker-alerts', async (req, res) => {
-  const qWorkerId = typeof req.query.workerId === 'string' ? req.query.workerId.trim() : '';
-  const qWorkerCode = typeof req.query.workerCode === 'string' ? req.query.workerCode.trim() : '';
-  const qUserId = typeof req.query.workerUserId === 'string'
-    ? req.query.workerUserId.trim()
-    : typeof req.query.userId === 'string'
-      ? req.query.userId.trim()
-      : '';
-  const qEmail = typeof req.query.workerEmail === 'string'
-    ? req.query.workerEmail.trim().toLowerCase()
-    : typeof req.query.email === 'string'
-      ? req.query.email.trim().toLowerCase()
-      : '';
-  const qPhone10 = normalizePhone10(
-    (typeof req.query.workerPhone === 'string' ? req.query.workerPhone : '') ||
-    (typeof req.query.phone === 'string' ? req.query.phone : '')
-  );
-
-  const cloudAlerts = await fetchWorkerNotificationsFromCloud({
-    phone: qPhone10 || undefined,
-    workerIds: [qWorkerId, qWorkerCode].filter(Boolean),
-    workerUserId: qUserId || undefined,
-    workerEmail: qEmail || undefined,
-    workerCode: qWorkerCode || undefined
-  }).catch(() => []);
-
-  const localFiltered = serverWorkerNotifications.filter((n) => {
-    if (!qWorkerId && !qWorkerCode && !qUserId && !qEmail && !qPhone10) return false;
-    if (qWorkerId && (n.workerId === qWorkerId || n.workerCode === qWorkerId)) return true;
-    if (qWorkerCode && (n.workerCode === qWorkerCode || n.workerId === qWorkerCode)) return true;
-    if (qUserId && (n.workerUserId === qUserId || n.workerId === qUserId)) return true;
-    if (qEmail && n.workerEmail && n.workerEmail.trim().toLowerCase() === qEmail) return true;
-    if (isGenuinePhone10(qPhone10) && normalizePhone10(n.workerPhoneNormalized || n.workerPhone) === qPhone10) return true;
-    return false;
-  });
-
-  const merged = new Map<string, WorkerNotification>();
-  [...cloudAlerts, ...localFiltered].forEach((n) => {
-    if (n && n.id) merged.set(n.id, n);
-  });
-
-  const sorted = Array.from(merged.values())
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-    .slice(0, 25);
-  return res.json(sorted);
-});
-
-// Mark worker notification(s) as read
-app.post('/api/notifications/mark-read', async (req, res) => {
-  const { id, ids } = req.body || {};
-  const targetIds: string[] = Array.isArray(ids)
-    ? ids.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-    : typeof id === 'string' && id.trim().length > 0
-      ? [id.trim()]
-      : [];
-  if (targetIds.length === 0) {
-    return res.status(400).json({ error: 'Provide id or ids to mark read' });
-  }
-  const idSet = new Set(targetIds);
-  serverWorkerNotifications = serverWorkerNotifications.map((n) =>
-    idSet.has(n.id) ? { ...n, read: true } : n
-  );
-  await Promise.all(targetIds.map((nid) => markWorkerNotificationReadInCloud(nid).catch(() => {})));
-  return res.json({ success: true, count: targetIds.length });
 });
 
 // Update Profile & Sync Worker Profile Avatar Photo and Name
@@ -1861,6 +1784,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Quick Karya server running on http://0.0.0.0:${PORT}`);
+    enforceFirestoreSecurityAndCleanup({ force: true }).catch(() => {});
   });
 }
 
