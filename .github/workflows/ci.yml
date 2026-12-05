@@ -1,4 +1,4 @@
-name: Quick Karya CI & Android APK Build
+name: Quick Karya CI & Signed Android Release Build
 
 on:
   push:
@@ -10,18 +10,18 @@ on:
   workflow_dispatch:
     inputs:
       trigger_eas_build:
-        description: "Trigger Expo EAS Android cloud APK build"
+        description: "Trigger Expo EAS Android cloud build"
         required: false
         default: true
         type: boolean
       eas_profile:
-        description: "EAS build profile"
+        description: "EAS build profile (production = AAB, preview = APK)"
         required: false
-        default: preview
+        default: production
         type: choice
         options:
-          - preview
           - production
+          - preview
           - development
 
 jobs:
@@ -84,7 +84,7 @@ jobs:
           retention-days: 14
 
   build-android-apk:
-    name: Build GitHub Actions Android APK
+    name: Build Signed Android AAB & APK
     needs: verify-and-build
     runs-on: ubuntu-latest
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -148,57 +148,89 @@ jobs:
           path: android/app/debug.keystore
           key: quick-karya-ci-debug-keystore-${{ github.repository_id }}-v1
 
-      - name: Ensure Android release signing keystore exists for CI APK
+      - name: Configure Android release signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ ! -f android/app/debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore android/app/debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+            echo "MYAPP_UPLOAD_STORE_FILE=release.keystore" >> "$GITHUB_ENV"
+            echo "MYAPP_UPLOAD_STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "MYAPP_UPLOAD_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "MYAPP_UPLOAD_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "USING_PLAY_STORE_RELEASE_KEYSTORE=true" >> "$GITHUB_ENV"
+            echo "Configured Play Store release keystore from GitHub Secrets."
+          else
+            if [ ! -f android/app/debug.keystore ]; then
+              keytool -genkeypair -v \
+                -keystore android/app/debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            echo "USING_PLAY_STORE_RELEASE_KEYSTORE=false" >> "$GITHUB_ENV"
+            echo "Using cached CI keystore (add ANDROID_KEYSTORE_* secrets for Play Store upload key signing)."
           fi
 
       - name: Print Android signing SHA-1 fingerprint for Firebase
         run: |
-          KEYSTORE_INFO="$(keytool -list -v -keystore android/app/debug.keystore -alias androiddebugkey -storepass android -keypass android)"
+          if [ "$USING_PLAY_STORE_RELEASE_KEYSTORE" = "true" ] && [ -f android/app/release.keystore ]; then
+            KEYSTORE_PATH="android/app/release.keystore"
+            KEYSTORE_ALIAS="$MYAPP_UPLOAD_KEY_ALIAS"
+            KEYSTORE_PASS="$MYAPP_UPLOAD_STORE_PASSWORD"
+            KEYSTORE_INFO="$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$KEYSTORE_ALIAS" -storepass "$KEYSTORE_PASS")"
+          else
+            KEYSTORE_PATH="android/app/debug.keystore"
+            KEYSTORE_INFO="$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias androiddebugkey -storepass android -keypass android)"
+          fi
           SHA1_FP="$(printf '%s\n' "$KEYSTORE_INFO" | sed -nE 's/^[[:space:]]*SHA-?1:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1)"
           SHA256_FP="$(printf '%s\n' "$KEYSTORE_INFO" | sed -nE 's/^[[:space:]]*SHA-?256:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1)"
           echo "===================================================================="
-          echo "QUICK KARYA ANDROID KEYSTORE FINGERPRINTS (ADD SHA-1 TO FIREBASE)"
+          echo "QUICK KARYA ANDROID KEYSTORE FINGERPRINTS"
           echo "Firebase Project : pacific-eye-42ts5"
           echo "Android Package  : com.quickkarya.app"
-          echo "Signing Config   : android/app/debug.keystore (used by debug & release)"
+          echo "Keystore File    : ${KEYSTORE_PATH}"
           echo "SHA-1            : ${SHA1_FP}"
           echo "SHA-256          : ${SHA256_FP}"
           echo "===================================================================="
-          printf '%s\n' "$KEYSTORE_INFO"
           chmod +x android/gradlew
           (cd android && ./gradlew signingReport --no-daemon) || true
           {
             echo "### Quick Karya Android Signing Fingerprints"
             echo "- **Firebase Project:** \`pacific-eye-42ts5\`"
             echo "- **Android Package:** \`com.quickkarya.app\`"
+            echo "- **Keystore File:** \`${KEYSTORE_PATH}\`"
             echo "- **Keystore SHA-1:** \`${SHA1_FP}\`"
             echo "- **Keystore SHA-256:** \`${SHA256_FP}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build Android APK with Gradle
+      - name: Build Signed Android AAB & APK with Gradle
         run: |
           chmod +x android/gradlew
           cd android
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew bundleRelease assembleRelease --no-daemon
 
-      - name: Verify and print built APK SHA-1 fingerprint
+      - name: Verify built AAB & APK artifacts and signing certificate
         run: |
+          AAB_FILE="$(ls -1 android/app/build/outputs/bundle/release/*.aab | head -n 1)"
           APK_FILE="$(ls -1 android/app/build/outputs/apk/release/*.apk | head -n 1)"
+          if [ -z "$AAB_FILE" ] || [ ! -f "$AAB_FILE" ]; then
+            echo "No release AAB found under android/app/build/outputs/bundle/release/"
+            exit 1
+          fi
           if [ -z "$APK_FILE" ] || [ ! -f "$APK_FILE" ]; then
             echo "No release APK found under android/app/build/outputs/apk/release/"
             exit 1
           fi
+          jarsigner -verify -verbose -certs "$AAB_FILE" > /dev/null
+          echo "Verified signed AAB: $AAB_FILE"
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(command -v apksigner || find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           APK_SHA1=""
@@ -215,30 +247,27 @@ jobs:
               APK_SHA256="$(printf '%s' "$RAW_SHA256" | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')"
             fi
           fi
-          if [ -z "$APK_SHA1" ]; then
-            APK_CERT_INFO="$(keytool -printcert -jarfile "$APK_FILE" 2>/dev/null || true)"
-            if [ -n "$APK_CERT_INFO" ]; then
-              printf '%s\n' "$APK_CERT_INFO"
-              APK_SHA1="$(printf '%s\n' "$APK_CERT_INFO" | sed -nE 's/^[[:space:]]*SHA-?1:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1)"
-              APK_SHA256="$(printf '%s\n' "$APK_CERT_INFO" | sed -nE 's/^[[:space:]]*SHA-?256:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1)"
-            fi
-          fi
-          if [ -z "$APK_SHA1" ]; then
-            KEYSTORE_INFO="$(keytool -list -v -keystore android/app/debug.keystore -alias androiddebugkey -storepass android -keypass android)"
-            APK_SHA1="$(printf '%s\n' "$KEYSTORE_INFO" | sed -nE 's/^[[:space:]]*SHA-?1:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1)"
-            APK_SHA256="$(printf '%s\n' "$KEYSTORE_INFO" | sed -nE 's/^[[:space:]]*SHA-?256:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1)"
-          fi
           echo "===================================================================="
-          echo "BUILT APK SIGNING CERTIFICATE (COPY THIS SHA-1 INTO FIREBASE)"
+          echo "BUILT RELEASE ARTIFACTS"
+          echo "AAB File : $AAB_FILE"
           echo "APK File : $APK_FILE"
           echo "SHA-1    : ${APK_SHA1}"
           echo "SHA-256  : ${APK_SHA256}"
           echo "===================================================================="
           {
+            echo "- **Built AAB:** \`$(basename "$AAB_FILE")\`"
             echo "- **Built APK:** \`$(basename "$APK_FILE")\`"
-            echo "- **Built APK SHA-1:** \`${APK_SHA1}\`"
-            echo "- **Built APK SHA-256:** \`${APK_SHA256}\`"
+            echo "- **Signing SHA-1:** \`${APK_SHA1}\`"
+            echo "- **Signing SHA-256:** \`${APK_SHA256}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload downloadable signed Android AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quick-karya-android-aab
+          path: android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload downloadable Android APK artifact
         uses: actions/upload-artifact@v4
@@ -249,7 +278,7 @@ jobs:
           retention-days: 30
 
   eas-android-build:
-    name: Expo EAS Android Cloud APK Build
+    name: Expo EAS Android Cloud Build
     needs: verify-and-build
     runs-on: ubuntu-latest
     if: >-
@@ -295,6 +324,6 @@ jobs:
             npm install --no-audit --no-fund
           fi
 
-      - name: Trigger EAS Android APK build
+      - name: Trigger EAS Android build
         if: steps.eas_auth.outputs.has_token == 'true'
-        run: npx eas-cli build --platform android --profile "${{ inputs.eas_profile || 'preview' }}" --non-interactive --no-wait
+        run: npx eas-cli build --platform android --profile "${{ inputs.eas_profile || 'production' }}" --non-interactive --no-wait
