@@ -37,11 +37,11 @@ export const CATEGORIES: CategoryInfo[] = [
     avgRate: 'Direct Dial Contact'
   },
   {
-    id: 'Cook',
-    name: 'Cook',
-    hindiName: 'रसोइया / कुक',
-    description: 'Home food preparation, party catering, North & South Indian meals, hygienic cook services.',
-    iconName: 'UtensilsCrossed',
+    id: 'Security Guard',
+    name: 'Security Guard',
+    hindiName: 'सुरक्षा गार्ड / चौकीदार',
+    description: 'Residential, society, shop, office & night security guard services.',
+    iconName: 'Shield',
     avgRate: 'Direct Dial Contact'
   },
   {
@@ -117,13 +117,13 @@ export const CATEGORIES: CategoryInfo[] = [
     avgRate: 'Direct Dial Contact'
   },
   {
-    id: 'Emergency Highway Assistance',
-    name: 'Emergency Highway Assistance',
-    hindiName: 'आपातकालीन हाईवे सहायता',
-    description: '24/7 on-spot highway rescue: flat tyre repair, jump start, fuel delivery, towing support & winching.',
-    iconName: 'ShieldAlert',
+    id: 'Bike & Car Mechanic / Road Help',
+    name: 'Bike & Car Mechanic / Road Help',
+    hindiName: 'बाइक व कार मैकेनिक / सड़क सहायता',
+    description: 'Local bike & car mechanics and road help: puncture fix, jump start, minor repairs & towing.',
+    iconName: 'Wrench',
     avgRate: 'Direct Dial Contact',
-    badge: '24/7 Urgent',
+    badge: 'VEHICLE & ROAD HELP',
     emergencyPriority: true
   }
 ];
@@ -144,7 +144,7 @@ export const VALID_SERVICE_CATEGORIES = new Set<string>(
 );
 
 export const ORDERED_CATEGORIES: CategoryInfo[] = [
-  ...CATEGORIES.filter((c) => c.name === 'Emergency Highway Assistance'),
-  ...CATEGORIES.filter((c) => c.name !== 'Emergency Highway Assistance')
+  ...CATEGORIES.filter((c) => c.name === 'Bike & Car Mechanic / Road Help'),
+  ...CATEGORIES.filter((c) => c.name !== 'Bike & Car Mechanic / Road Help')
 ];
 

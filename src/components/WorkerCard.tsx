@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { WorkerProfile } from '../types';
-import { Phone, Star, ShieldCheck, MapPin, Zap, Image as ImageIcon } from 'lucide-react';
+import { Phone, Star, ShieldCheck, MapPin, Wrench, Image as ImageIcon } from 'lucide-react';
 import { formatDistance } from '../utils/geo';
 
 interface WorkerCardProps {
@@ -18,7 +18,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   onOpenDetails,
   onShareGps
 }) => {
-  const isEmergency = worker.category === 'Emergency Highway Assistance';
+  const isEmergency = worker.category === 'Bike & Car Mechanic / Road Help';
   const portfolioCount = worker.workPhotos?.length || 0;
 
   const initials = worker.name
@@ -47,14 +47,14 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
           : 'border-gray-200 hover:border-[#FFA500]/50'
       }`}
     >
-      {/* Compact Emergency Highway Assistance Strip */}
+      {/* Compact Vehicle & Road Help Strip */}
       {isEmergency && (
-        <div className="bg-gradient-to-r from-[#001F3F] to-[#002d5c] text-white text-[10px] font-bold px-2.5 py-0.5 flex items-center justify-between tracking-wide">
+        <div className="bg-gradient-to-r from-[#001F3F] to-[#002d5c] text-[#F5B800] text-[10px] font-bold px-2.5 py-0.5 flex items-center justify-between tracking-wide">
           <span className="flex items-center gap-1">
-            <Zap className="w-3 h-3 fill-white text-white" />
-            24/7 HIGHWAY RESPONSE
+            <Wrench className="w-3 h-3 text-[#F5B800]" />
+            VEHICLE &amp; ROAD HELP
           </span>
-          <span className="bg-white/20 text-white px-1.5 rounded text-[9px]">ON CALL</span>
+          <span className="bg-white/15 text-white px-1.5 rounded text-[9px]">DIRECT CALL</span>
         </div>
       )}
 

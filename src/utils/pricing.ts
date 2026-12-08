@@ -276,14 +276,14 @@ export function getDefaultPricingForCategory(
     case 'Painter':
     case 'Rajmistri / Mason':
     case 'Labour / Helper':
+    case 'Security Guard':
       return { pricingType: 'per_day', defaultRate: 700 };
-    case 'Emergency Highway Assistance':
+    case 'Bike & Car Mechanic / Road Help':
       return { pricingType: 'fixed_job', defaultRate: 750 };
     case 'Pest Control':
       return { pricingType: 'per_hour', defaultRate: 400 };
     case 'Welder':
     case 'Carpenter':
-    case 'Cook':
       return { pricingType: 'per_hour', defaultRate: 350 };
     case 'Plumber':
     case 'Electrician':
@@ -357,9 +357,9 @@ export function formatSingleRate(
     displayRate = `₹${amount.toLocaleString('en-IN')}/km`;
   } else if (type === 'fixed_job') {
     label = 'Inspection / Negotiable';
-    if (category === 'Emergency Highway Assistance') {
-      unit = ' dispatch';
-      displayRate = `₹${amount.toLocaleString('en-IN')} (Dispatch Fee)`;
+    if (category === 'Bike & Car Mechanic / Road Help') {
+      unit = ' visit';
+      displayRate = `₹${amount.toLocaleString('en-IN')} (Inspection / Visit Fee)`;
     } else if (amount > 0) {
       unit = ' visit';
       displayRate = `₹${amount.toLocaleString('en-IN')} (Visiting Fee)`;
@@ -397,7 +397,7 @@ export function formatWorkerPricing(worker: WorkerProfile): FormattedPricing {
   const baseAmount = worker.rate ?? worker.hourlyRate ?? 300;
   const pricingType: PricingType =
     worker.pricingType ||
-    (worker.category === 'Emergency Highway Assistance'
+    (worker.category === 'Bike & Car Mechanic / Road Help'
       ? 'fixed_job'
       : worker.category === 'Driver'
       ? (isHeavyMachineryDriver(worker.vehicleType) ? 'day_shift' : 'per_day')
@@ -423,9 +423,9 @@ export function formatWorkerPricing(worker: WorkerProfile): FormattedPricing {
   }
 
   if (pricingType === 'fixed_job') {
-    if (worker.category === 'Emergency Highway Assistance') {
-      displayRate = `₹${baseAmount} (Dispatch Fee)`;
-      unit = ' /dispatch';
+    if (worker.category === 'Bike & Car Mechanic / Road Help') {
+      displayRate = `₹${baseAmount} (Visit Fee)`;
+      unit = ' /visit';
     } else if (baseAmount > 0) {
       displayRate = `Rates Negotiable (Visiting Charge: ₹${baseAmount})`;
       unit = ' visiting charge';

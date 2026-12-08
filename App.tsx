@@ -2328,7 +2328,7 @@ function NativeApp() {
         skills: regSubRole ? [regSubRole.trim(), regCategory] : [regCategory],
         photo: regPhoto || undefined,
         workPhotos: sanitizeWorkPhotos(regWorkPhotos),
-        emergencyAvailable: regCategory === 'Emergency Highway Assistance',
+        emergencyAvailable: regCategory === 'Bike & Car Mechanic / Road Help',
         ...(currentUser?.id ? { userId: currentUser.id } : {}),
         ...(currentUser?.email ? { email: currentUser.email.trim().toLowerCase() } : {})
       } as WorkerProfile;
@@ -2728,7 +2728,7 @@ function NativeApp() {
               /* COMPACT WORKER CARDS (3–4 CARDS PER SCREEN) */
               filteredWorkers.map((worker) => {
                 const isEmergency =
-                  worker.category === 'Emergency Highway Assistance';
+                  worker.category === 'Bike & Car Mechanic / Road Help';
                 const initials = worker.name
                   .split(' ')
                   .map((n) => n[0])
@@ -2751,15 +2751,15 @@ function NativeApp() {
                       isEmergency && styles.workerCardEmergency
                     ]}
                   >
-                    {/* Slim Banner for Emergency Highway Assistance */}
+                    {/* Slim Banner for Bike & Car Mechanic / Road Help */}
                     {isEmergency && (
                       <View style={styles.cardEmergencyTopBanner}>
                         <Text style={styles.cardEmergencyBannerText}>
-                          ⚡ 24/7 HIGHWAY RESPONSE
+                          🔧 VEHICLE & ROAD HELP
                         </Text>
                         <View style={styles.cardEmergencyOnCallBadge}>
                           <Text style={styles.cardEmergencyOnCallText}>
-                            ON CALL
+                            DIRECT CALL
                           </Text>
                         </View>
                       </View>
@@ -2902,33 +2902,33 @@ function NativeApp() {
             </Text>
           </View>
 
-          {/* 24/7 Priority Emergency Highway Assistance Card */}
+          {/* Featured Vehicle & Road Help Card: Bike & Car Mechanic / Road Help */}
           <View style={styles.emergencyCard}>
             <View style={styles.emergencyCardHeader}>
               <View style={styles.emergencyBadge}>
-                <Text style={styles.emergencyBadgeText}>24/7 PRIORITY SOS</Text>
+                <Text style={styles.emergencyBadgeText}>VEHICLE & ROAD HELP</Text>
               </View>
-              <Text style={styles.emergencyStatusText}>Immediate Response</Text>
+              <Text style={styles.emergencyStatusText}>Direct Dial Contact</Text>
             </View>
 
             <Text style={styles.emergencyTitle}>
-              Emergency Highway Assistance
+              Bike & Car Mechanic / Road Help
             </Text>
             <Text style={styles.emergencyHindiTitle}>
-              आपातकालीन हाईवे सहायता
+              बाइक व कार मैकेनिक / सड़क सहायता
             </Text>
             <Text style={styles.emergencyDescription}>
-              On-spot highway rescue: flat tyre repair, jump start, fuel delivery, towing support & winching.
+              Local bike & car mechanics and road help: puncture fix, jump start, minor repairs & towing.
             </Text>
 
             <View style={styles.emergencyFooter}>
               <Text style={styles.emergencyTeamCount}>
-                ⚡ {areaScopedWorkers.filter((w) => w.category === 'Emergency Highway Assistance').length} rescue teams active
+                🔧 {areaScopedWorkers.filter((w) => w.category === 'Bike & Car Mechanic / Road Help').length} local mechanics registered
               </Text>
               <TouchableOpacity
                 style={styles.emergencyActionBtn}
                 onPress={() => {
-                  setSelectedCategory('Emergency Highway Assistance');
+                  setSelectedCategory('Bike & Car Mechanic / Road Help');
                   setActiveTab('home');
                 }}
               >
@@ -2945,7 +2945,7 @@ function NativeApp() {
           </Text>
 
           {CATEGORIES.filter(
-            (c) => c.name !== 'Emergency Highway Assistance'
+            (c) => c.name !== 'Bike & Car Mechanic / Road Help'
           ).map((cat) => {
             const count = areaScopedWorkers.filter((w) => w.category === cat.name).length;
             return (
@@ -2966,8 +2966,8 @@ function NativeApp() {
                         ? '⚡'
                         : cat.name === 'Carpenter'
                         ? '🔨'
-                        : cat.name === 'Cook'
-                        ? '🍳'
+                        : cat.name === 'Security Guard'
+                        ? '🛡️'
                         : cat.name === 'Painter'
                         ? '🎨'
                         : cat.name === 'Driver'
@@ -6530,25 +6530,25 @@ const styles = StyleSheet.create({
     marginBottom: 6
   },
   emergencyBadge: {
-    backgroundColor: '#d97706',
+    backgroundColor: '#081B33',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 12
   },
   emergencyBadgeText: {
-    color: '#ffffff',
+    color: '#F5B800',
     fontSize: 10,
     fontWeight: 'bold'
   },
   emergencyStatusText: {
     fontSize: 11,
-    color: '#92400e',
+    color: '#081B33',
     fontWeight: '600'
   },
   emergencyTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#78350f'
+    color: '#081B33'
   },
   emergencyHindiTitle: {
     fontSize: 12,
@@ -6558,7 +6558,7 @@ const styles = StyleSheet.create({
   },
   emergencyDescription: {
     fontSize: 12,
-    color: '#92400e',
+    color: '#374151',
     lineHeight: 18,
     marginBottom: 12
   },
@@ -6573,16 +6573,16 @@ const styles = StyleSheet.create({
   emergencyTeamCount: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#78350f'
+    color: '#081B33'
   },
   emergencyActionBtn: {
-    backgroundColor: '#d97706',
+    backgroundColor: '#081B33',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 8
   },
   emergencyActionBtnText: {
-    color: '#ffffff',
+    color: '#F5B800',
     fontWeight: 'bold',
     fontSize: 11
   },
@@ -9098,7 +9098,7 @@ const styles = StyleSheet.create({
     marginTop: 2
   },
 
-  /* 24/7 HIGHWAY SOS ROADSIDE ASSISTANCE SCREEN STYLES */
+  /* VEHICLE & ROAD HELP CATEGORY SCREEN STYLES */
   sosScreenContainer: {
     flex: 1,
     backgroundColor: '#f9fafb'

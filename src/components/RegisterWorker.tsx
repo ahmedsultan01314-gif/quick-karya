@@ -737,7 +737,7 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
           >
             {CATEGORIES.map((c) => (
               <option key={c.id} value={c.name}>
-                {c.name} {c.name === 'Emergency Highway Assistance' ? '🚨 (24/7 Urgent)' : ''}
+                {c.name}
               </option>
             ))}
           </select>

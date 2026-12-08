@@ -1237,7 +1237,7 @@ app.get('/api/workers', (req, res) => {
     results.sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
   }
 
-  if (category === 'Emergency Highway Assistance') {
+  if (category === 'Bike & Car Mechanic / Road Help') {
     results.sort((a, b) => {
       if (a.emergencyAvailable && !b.emergencyAvailable) return -1;
       if (!a.emergencyAvailable && b.emergencyAvailable) return 1;
@@ -1427,7 +1427,7 @@ app.post('/api/workers', async (req, res) => {
     skills: skills
       ? (Array.isArray(skills) ? skills : skills.split(',')).map((s: string) => s.trim()).filter(Boolean)
       : subRole ? [subRole.trim(), category] : [category],
-    emergencyAvailable: category === 'Emergency Highway Assistance'
+    emergencyAvailable: category === 'Bike & Car Mechanic / Road Help'
   };
   if (userId) {
     newWorker.userId = userId;

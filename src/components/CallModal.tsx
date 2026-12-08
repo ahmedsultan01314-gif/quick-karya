@@ -79,7 +79,7 @@ export const CallModal: React.FC<CallModalProps> = ({
   const cleanPhoneForWa = rawPhone.replace(/^\+/, '');
   const pricing = formatWorkerPricing(worker);
   const isNightActive = isLateNightNow() && pricing.hasNightRate;
-  const isEmergency = worker.category === 'Emergency Highway Assistance';
+  const isEmergency = worker.category === 'Bike & Car Mechanic / Road Help';
   const isDriver = worker.category === 'Driver';
 
   // Drop location is mandatory for per_km rides (e.g. bike, auto or per-km driver)

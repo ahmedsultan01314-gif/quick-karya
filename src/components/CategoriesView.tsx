@@ -5,7 +5,7 @@ import {
   Wrench,
   Zap,
   Hammer,
-  UtensilsCrossed,
+  Shield,
   Paintbrush,
   Car,
   HardHat,
@@ -40,8 +40,8 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
         return <Zap className="w-6 h-6 text-[#001F3F]" />;
       case 'Hammer':
         return <Hammer className="w-6 h-6 text-[#001F3F]" />;
-      case 'UtensilsCrossed':
-        return <UtensilsCrossed className="w-6 h-6 text-[#001F3F]" />;
+      case 'Shield':
+        return <Shield className="w-6 h-6 text-[#081B33] fill-[#F5B800]/25" />;
       case 'Paintbrush':
         return <Paintbrush className="w-6 h-6 text-[#001F3F]" />;
       case 'Car':
@@ -71,11 +71,11 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
     return workers.filter((w) => w.category === catName).length;
   };
 
-  const emergencyCategory = CATEGORIES.find(
-    (c) => c.name === 'Emergency Highway Assistance'
+  const roadHelpCategory = CATEGORIES.find(
+    (c) => c.name === 'Bike & Car Mechanic / Road Help'
   );
   const regularCategories = CATEGORIES.filter(
-    (c) => c.name !== 'Emergency Highway Assistance'
+    (c) => c.name !== 'Bike & Car Mechanic / Road Help'
   );
 
   return (
@@ -89,63 +89,60 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
         </p>
       </div>
 
-      {/* Featured 24/7 Priority Section: Emergency Highway Assistance */}
-      {emergencyCategory && (
+      {/* Featured Vehicle & Road Help Section: Bike & Car Mechanic / Road Help */}
+      {roadHelpCategory && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between px-1">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700 flex items-center gap-1.5">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
-              </span>
-              Featured 24/7 Priority Section
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+              <Wrench className="w-3.5 h-3.5 text-amber-600" />
+              Vehicle &amp; Road Help
             </span>
-            <span className="text-[11px] font-bold text-amber-800 bg-amber-100/80 px-2 py-0.5 rounded-md border border-amber-300/60">
-              Immediate Response
+            <span className="text-[11px] font-bold text-[#001F3F] bg-amber-100/90 px-2 py-0.5 rounded-md border border-amber-300/80">
+              Direct Mechanic Call
             </span>
           </div>
 
           <div
-            id="category-card-emergency-highway-assistance"
-            onClick={() => onSelectCategory(emergencyCategory.name)}
+            id="category-card-bike-car-mechanic-road-help"
+            onClick={() => onSelectCategory(roadHelpCategory.name)}
             className="rounded-2xl border-2 border-amber-500 bg-gradient-to-br from-amber-50/90 via-white to-amber-100/60 p-4 shadow-sm hover:shadow-md transition-all active:scale-[0.99] cursor-pointer relative overflow-hidden ring-2 ring-amber-400/20"
           >
-            {/* Top alert badge bar */}
-            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-amber-500 via-[#FFD700] to-amber-600" />
+            {/* Top accent bar */}
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#001F3F] via-[#F5B800] to-[#001F3F]" />
 
             <div className="flex items-start justify-between gap-3 pt-0.5">
               <div className="flex items-center gap-3">
                 <div className="w-13 h-13 rounded-2xl bg-amber-100 border border-amber-300/90 flex items-center justify-center shrink-0 shadow-xs">
-                  <ShieldAlert className="w-7 h-7 text-amber-600 animate-pulse" />
+                  <Wrench className="w-7 h-7 text-[#001F3F]" />
                 </div>
                 <div>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <h3 className="text-base font-extrabold text-gray-900 tracking-tight">
-                      Emergency Highway Assistance
+                      Bike &amp; Car Mechanic / Road Help
                     </h3>
-                    <span className="px-2 py-0.5 bg-amber-600 text-white rounded-full text-[10px] font-bold tracking-wider">
-                      24/7 PRIORITY
+                    <span className="px-2 py-0.5 bg-[#081B33] text-[#F5B800] rounded-full text-[10px] font-bold tracking-wider">
+                      VEHICLE &amp; ROAD HELP
                     </span>
                   </div>
                   <p className="text-xs text-amber-900 font-semibold">
-                    {emergencyCategory.hindiName}
+                    {roadHelpCategory.hindiName}
                   </p>
                 </div>
               </div>
 
-              <div className="p-2 bg-amber-200/70 rounded-full text-amber-900 shrink-0">
+              <div className="p-2 bg-amber-200/70 rounded-full text-[#001F3F] shrink-0">
                 <ArrowRight className="w-4 h-4" />
               </div>
             </div>
 
             <p className="text-xs text-gray-700 mt-2.5 leading-relaxed">
-              {emergencyCategory.description}
+              {roadHelpCategory.description}
             </p>
 
             <div className="mt-3 pt-2.5 border-t border-amber-200/80 flex items-center justify-between text-xs">
               <span className="font-semibold text-amber-950 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                {getWorkerCount(emergencyCategory.name)} active rescue teams on call
+                <Wrench className="w-3.5 h-3.5 text-amber-700" />
+                {getWorkerCount(roadHelpCategory.name)} local mechanics registered
               </span>
               <span className="inline-flex items-center gap-1 text-[#001F3F] font-bold bg-amber-200/80 hover:bg-amber-300/80 px-2.5 py-1 rounded-lg border border-amber-300">
                 <PhoneCall className="w-3 h-3 text-[#001F3F]" />

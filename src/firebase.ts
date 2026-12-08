@@ -1686,7 +1686,7 @@ export async function saveWorkerToCloud(worker: WorkerProfile): Promise<void> {
     completedJobs: worker.completedJobs ?? 0,
     languages: worker.languages || ['Hindi', 'Local'],
     skills: worker.skills || [worker.category],
-    emergencyAvailable: worker.category === 'Emergency Highway Assistance',
+    emergencyAvailable: worker.category === 'Bike & Car Mechanic / Road Help',
     createdAt: (worker as any).createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString()
   };

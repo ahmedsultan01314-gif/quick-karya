@@ -6,7 +6,6 @@ import { getDriverSubCategory } from '../utils/pricing';
 import {
   Filter,
   Users,
-  ShieldAlert,
   Sparkles,
   RefreshCw,
   Car,
@@ -15,7 +14,7 @@ import {
   Wrench,
   Zap,
   Hammer,
-  UtensilsCrossed,
+  Shield,
   Paintbrush,
   Flame,
   Bug,
@@ -59,16 +58,16 @@ export const WorkerList: React.FC<WorkerListProps> = ({
 
   const getCategoryIcon = (catName: string) => {
     switch (catName) {
-      case 'Emergency Highway Assistance':
-        return <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />;
+      case 'Bike & Car Mechanic / Road Help':
+        return <Wrench className="w-3.5 h-3.5 text-amber-700 shrink-0" />;
       case 'Plumber':
         return <Wrench className="w-3.5 h-3.5 shrink-0" />;
       case 'Electrician':
         return <Zap className="w-3.5 h-3.5 shrink-0" />;
       case 'Carpenter':
         return <Hammer className="w-3.5 h-3.5 shrink-0" />;
-      case 'Cook':
-        return <UtensilsCrossed className="w-3.5 h-3.5 shrink-0" />;
+      case 'Security Guard':
+        return <Shield className="w-3.5 h-3.5 text-[#081B33] shrink-0" />;
       case 'Painter':
         return <Paintbrush className="w-3.5 h-3.5 shrink-0" />;
       case 'Driver':
@@ -180,13 +179,13 @@ export const WorkerList: React.FC<WorkerListProps> = ({
           {ORDERED_CATEGORIES.map((cat) => {
             const count = getCategoryCount(cat.name);
             const isSelected = selectedCategory === cat.name;
-            const isEmergency = cat.name === 'Emergency Highway Assistance';
+            const isRoadHelp = cat.name === 'Bike & Car Mechanic / Road Help';
             return (
               <button
                 key={cat.id}
                 id={
-                  isEmergency
-                    ? 'cat-chip-emergency-highway'
+                  isRoadHelp
+                    ? 'cat-chip-vehicle-road-help'
                     : `cat-chip-${cat.name.toLowerCase().replace(/[^a-z0-9]/g, '-')}`
                 }
                 onClick={() => {

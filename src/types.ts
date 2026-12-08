@@ -2,7 +2,7 @@ export type ServiceCategory =
   | 'Plumber'
   | 'Electrician'
   | 'Carpenter'
-  | 'Cook'
+  | 'Security Guard'
   | 'Painter'
   | 'Driver'
   | 'Rajmistri / Mason'
@@ -12,7 +12,7 @@ export type ServiceCategory =
   | 'Laundry / Clothes Wash'
   | 'Hotel Staff'
   | 'Restaurant Staff'
-  | 'Emergency Highway Assistance';
+  | 'Bike & Car Mechanic / Road Help';
 
 export type PricingType =
   | 'per_hour'
