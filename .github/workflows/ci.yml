@@ -142,95 +142,128 @@ jobs:
             echo "WARNING: Root google-services.json not found."
           fi
 
-      - name: Restore cached CI Android signing keystore
-        uses: actions/cache@v4
-        with:
-          path: android/app/debug.keystore
-          key: quick-karya-ci-debug-keystore-${{ github.repository_id }}-v1
-
-      - name: Configure Android release signing keystore
+      - name: Decode and validate Android release keystore from GitHub Secrets
+        id: release_keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
-            echo "MYAPP_UPLOAD_STORE_FILE=release.keystore" >> "$GITHUB_ENV"
-            echo "MYAPP_UPLOAD_STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "MYAPP_UPLOAD_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "MYAPP_UPLOAD_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
-            echo "USING_PLAY_STORE_RELEASE_KEYSTORE=true" >> "$GITHUB_ENV"
-            echo "Configured Play Store release keystore from GitHub Secrets."
-          else
-            if [ ! -f android/app/debug.keystore ]; then
-              keytool -genkeypair -v \
-                -keystore android/app/debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
-            echo "USING_PLAY_STORE_RELEASE_KEYSTORE=false" >> "$GITHUB_ENV"
-            echo "Using cached CI keystore (add ANDROID_KEYSTORE_* secrets for Play Store upload key signing)."
+          missing_secrets=""
+          [ -z "$ANDROID_KEYSTORE_BASE64" ] && missing_secrets="${missing_secrets} ANDROID_KEYSTORE_BASE64"
+          [ -z "$ANDROID_KEYSTORE_PASSWORD" ] && missing_secrets="${missing_secrets} ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$ANDROID_KEY_ALIAS" ] && missing_secrets="${missing_secrets} ANDROID_KEY_ALIAS"
+          [ -z "$ANDROID_KEY_PASSWORD" ] && missing_secrets="${missing_secrets} ANDROID_KEY_PASSWORD"
+
+          if [ -n "$missing_secrets" ]; then
+            echo "::error::Missing required Android release signing secret(s):${missing_secrets}"
+            echo "Release AAB/APK builds require a proper release keystore and will NEVER fall back to android/app/debug.keystore."
+            echo "Configure all 4 repository secrets in GitHub Settings -> Secrets and variables -> Actions:"
+            echo "  - ANDROID_KEYSTORE_BASE64"
+            echo "  - ANDROID_KEYSTORE_PASSWORD"
+            echo "  - ANDROID_KEY_ALIAS"
+            echo "  - ANDROID_KEY_PASSWORD"
+            exit 1
           fi
 
-      - name: Print Android signing SHA-1 fingerprint for Firebase
-        run: |
-          if [ "$USING_PLAY_STORE_RELEASE_KEYSTORE" = "true" ] && [ -f android/app/release.keystore ]; then
-            KEYSTORE_PATH="android/app/release.keystore"
-            KEYSTORE_ALIAS="$MYAPP_UPLOAD_KEY_ALIAS"
-            KEYSTORE_PASS="$MYAPP_UPLOAD_STORE_PASSWORD"
-            KEYSTORE_INFO="$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$KEYSTORE_ALIAS" -storepass "$KEYSTORE_PASS")"
-          else
-            KEYSTORE_PATH="android/app/debug.keystore"
-            KEYSTORE_INFO="$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias androiddebugkey -storepass android -keypass android)"
+          if [ "$ANDROID_KEY_ALIAS" = "androiddebugkey" ]; then
+            echo "::error::Refusing to sign a release build with debug alias 'androiddebugkey'."
+            exit 1
           fi
-          SHA1_FP="$(printf '%s\n' "$KEYSTORE_INFO" | sed -nE 's/^[[:space:]]*SHA-?1:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1)"
-          SHA256_FP="$(printf '%s\n' "$KEYSTORE_INFO" | sed -nE 's/^[[:space:]]*SHA-?256:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1)"
+
+          RELEASE_KEYSTORE_PATH="${RUNNER_TEMP}/quick-karya-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$RELEASE_KEYSTORE_PATH"
+          chmod 600 "$RELEASE_KEYSTORE_PATH"
+
+          if [ ! -s "$RELEASE_KEYSTORE_PATH" ]; then
+            echo "::error::Decoded release keystore at $RELEASE_KEYSTORE_PATH is empty. Verify ANDROID_KEYSTORE_BASE64."
+            rm -f "$RELEASE_KEYSTORE_PATH"
+            exit 1
+          fi
+
+          if ! KEYSTORE_INFO="$(keytool -list -v \
+            -keystore "$RELEASE_KEYSTORE_PATH" \
+            -alias "$ANDROID_KEY_ALIAS" \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+            -keypass "$ANDROID_KEY_PASSWORD" 2>&1)"; then
+            echo "::error::Failed to verify release keystore or alias '$ANDROID_KEY_ALIAS'. Check ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD."
+            rm -f "$RELEASE_KEYSTORE_PATH"
+            exit 1
+          fi
+
+          SHA1_FP="$(printf '%s\n' "$KEYSTORE_INFO" | sed -nE 's/^[[:space:]]*SHA-?1:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1 | tr 'a-f' 'A-F')"
+          SHA256_FP="$(printf '%s\n' "$KEYSTORE_INFO" | sed -nE 's/^[[:space:]]*SHA-?256:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1 | tr 'a-f' 'A-F')"
+
+          if [ -z "$SHA1_FP" ] || [ -z "$SHA256_FP" ]; then
+            echo "::error::Could not extract SHA-1 / SHA-256 fingerprints from release keystore."
+            rm -f "$RELEASE_KEYSTORE_PATH"
+            exit 1
+          fi
+
+          echo "MYAPP_UPLOAD_STORE_FILE=$RELEASE_KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "MYAPP_UPLOAD_STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "MYAPP_UPLOAD_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "MYAPP_UPLOAD_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          echo "RELEASE_KEYSTORE_SHA1=$SHA1_FP" >> "$GITHUB_ENV"
+          echo "RELEASE_KEYSTORE_SHA256=$SHA256_FP" >> "$GITHUB_ENV"
+
           echo "===================================================================="
-          echo "QUICK KARYA ANDROID KEYSTORE FINGERPRINTS"
+          echo "QUICK KARYA RELEASE KEYSTORE FINGERPRINTS"
           echo "Firebase Project : pacific-eye-42ts5"
           echo "Android Package  : com.quickkarya.app"
-          echo "Keystore File    : ${KEYSTORE_PATH}"
-          echo "SHA-1            : ${SHA1_FP}"
-          echo "SHA-256          : ${SHA256_FP}"
+          echo "Signing Source   : Release Keystore (GitHub Secret ANDROID_KEYSTORE_BASE64)"
+          echo "Keystore Path    : ${RELEASE_KEYSTORE_PATH}"
+          echo "Key Alias        : ${ANDROID_KEY_ALIAS}"
+          echo "Release SHA-1    : ${SHA1_FP}"
+          echo "Release SHA-256  : ${SHA256_FP}"
           echo "===================================================================="
-          chmod +x android/gradlew
-          (cd android && ./gradlew signingReport --no-daemon) || true
+
           {
-            echo "### Quick Karya Android Signing Fingerprints"
+            echo "### Quick Karya Android Release Signing Fingerprints"
             echo "- **Firebase Project:** \`pacific-eye-42ts5\`"
             echo "- **Android Package:** \`com.quickkarya.app\`"
-            echo "- **Keystore File:** \`${KEYSTORE_PATH}\`"
-            echo "- **Keystore SHA-1:** \`${SHA1_FP}\`"
-            echo "- **Keystore SHA-256:** \`${SHA256_FP}\`"
+            echo "- **Signing Keystore:** Release Keystore (from \`ANDROID_KEYSTORE_BASE64\`, NOT \`debug.keystore\`)"
+            echo "- **Key Alias:** \`${ANDROID_KEY_ALIAS}\`"
+            echo "- **Release Keystore SHA-1:** \`${SHA1_FP}\`"
+            echo "- **Release Keystore SHA-256:** \`${SHA256_FP}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build Signed Android AAB & APK with Gradle
+      - name: Print Gradle release signing report
+        run: |
+          chmod +x android/gradlew
+          (cd android && ./gradlew signingReport --no-daemon)
+
+      - name: Build Signed Android Release AAB & APK with Gradle
         run: |
           chmod +x android/gradlew
           cd android
           ./gradlew bundleRelease assembleRelease --no-daemon
 
-      - name: Verify built AAB & APK artifacts and signing certificate
+      - name: Verify built AAB & APK release signatures
         run: |
           AAB_FILE="$(ls -1 android/app/build/outputs/bundle/release/*.aab | head -n 1)"
           APK_FILE="$(ls -1 android/app/build/outputs/apk/release/*.apk | head -n 1)"
           if [ -z "$AAB_FILE" ] || [ ! -f "$AAB_FILE" ]; then
-            echo "No release AAB found under android/app/build/outputs/bundle/release/"
+            echo "::error::No release AAB found under android/app/build/outputs/bundle/release/"
             exit 1
           fi
           if [ -z "$APK_FILE" ] || [ ! -f "$APK_FILE" ]; then
-            echo "No release APK found under android/app/build/outputs/apk/release/"
+            echo "::error::No release APK found under android/app/build/outputs/apk/release/"
             exit 1
           fi
+
           jarsigner -verify -verbose -certs "$AAB_FILE" > /dev/null
-          echo "Verified signed AAB: $AAB_FILE"
+          AAB_CERT_OUT="$(keytool -printcert -jarfile "$AAB_FILE")"
+          AAB_SHA1="$(printf '%s\n' "$AAB_CERT_OUT" | sed -nE 's/^[[:space:]]*SHA-?1:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1 | tr 'a-f' 'A-F')"
+          AAB_SHA256="$(printf '%s\n' "$AAB_CERT_OUT" | sed -nE 's/^[[:space:]]*SHA-?256:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1 | tr 'a-f' 'A-F')"
+          echo "Verified signed AAB: $AAB_FILE (SHA-1: $AAB_SHA1)"
+
+          if [ -n "$AAB_SHA1" ] && [ "$AAB_SHA1" != "$RELEASE_KEYSTORE_SHA1" ]; then
+            echo "::error::AAB signing SHA-1 ($AAB_SHA1) does not match release keystore SHA-1 ($RELEASE_KEYSTORE_SHA1)."
+            exit 1
+          fi
+
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(command -v apksigner || find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           APK_SHA1=""
@@ -247,18 +280,24 @@ jobs:
               APK_SHA256="$(printf '%s' "$RAW_SHA256" | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')"
             fi
           fi
+
+          if [ -n "$APK_SHA1" ] && [ "$APK_SHA1" != "$RELEASE_KEYSTORE_SHA1" ]; then
+            echo "::error::APK signing SHA-1 ($APK_SHA1) does not match release keystore SHA-1 ($RELEASE_KEYSTORE_SHA1)."
+            exit 1
+          fi
+
           echo "===================================================================="
-          echo "BUILT RELEASE ARTIFACTS"
-          echo "AAB File : $AAB_FILE"
-          echo "APK File : $APK_FILE"
-          echo "SHA-1    : ${APK_SHA1}"
-          echo "SHA-256  : ${APK_SHA256}"
+          echo "VERIFIED RELEASE ARTIFACTS"
+          echo "AAB File       : $AAB_FILE"
+          echo "APK File       : $APK_FILE"
+          echo "Release SHA-1  : ${APK_SHA1:-$AAB_SHA1}"
+          echo "Release SHA-256: ${APK_SHA256:-$AAB_SHA256}"
           echo "===================================================================="
           {
             echo "- **Built AAB:** \`$(basename "$AAB_FILE")\`"
             echo "- **Built APK:** \`$(basename "$APK_FILE")\`"
-            echo "- **Signing SHA-1:** \`${APK_SHA1}\`"
-            echo "- **Signing SHA-256:** \`${APK_SHA256}\`"
+            echo "- **Verified Release SHA-1:** \`${APK_SHA1:-$AAB_SHA1}\`"
+            echo "- **Verified Release SHA-256:** \`${APK_SHA256:-$AAB_SHA256}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload downloadable signed Android AAB artifact
@@ -269,13 +308,20 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload downloadable Android APK artifact
+      - name: Upload downloadable signed Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: quick-karya-android-apk
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Clean up temporary release keystore
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/quick-karya-release.keystore" \
+                android/app/release.keystore \
+                android/app/*.jks
 
   eas-android-build:
     name: Expo EAS Android Cloud Build

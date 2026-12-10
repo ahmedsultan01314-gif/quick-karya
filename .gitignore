@@ -15,6 +15,10 @@ expo-ci-export/
 .aistudio/
 *.jks
 *.keystore
+*.keystore.tmp
+*.base64
+.keystore-tmp/
+tmp-keystore*
 *.p8
 *.p12
 *.key

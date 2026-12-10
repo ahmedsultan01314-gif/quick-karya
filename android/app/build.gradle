@@ -105,13 +105,22 @@ android {
             keyPassword 'android'
         }
         release {
-            def releaseStorePath = findProperty('MYAPP_UPLOAD_STORE_FILE') ?: System.getenv('MYAPP_UPLOAD_STORE_FILE') ?: 'release.keystore'
-            def releaseStoreFile = file(releaseStorePath)
-            if (releaseStoreFile.exists()) {
-                storeFile releaseStoreFile
-                storePassword (findProperty('MYAPP_UPLOAD_STORE_PASSWORD') ?: System.getenv('MYAPP_UPLOAD_STORE_PASSWORD') ?: '')
-                keyAlias (findProperty('MYAPP_UPLOAD_KEY_ALIAS') ?: System.getenv('MYAPP_UPLOAD_KEY_ALIAS') ?: '')
-                keyPassword (findProperty('MYAPP_UPLOAD_KEY_PASSWORD') ?: System.getenv('MYAPP_UPLOAD_KEY_PASSWORD') ?: '')
+            def releaseStorePath = findProperty('MYAPP_UPLOAD_STORE_FILE') ?: System.getenv('MYAPP_UPLOAD_STORE_FILE') ?: System.getenv('ANDROID_KEYSTORE_PATH') ?: ''
+            def releaseStorePass = findProperty('MYAPP_UPLOAD_STORE_PASSWORD') ?: System.getenv('MYAPP_UPLOAD_STORE_PASSWORD') ?: System.getenv('ANDROID_KEYSTORE_PASSWORD') ?: ''
+            def releaseKeyAlias = findProperty('MYAPP_UPLOAD_KEY_ALIAS') ?: System.getenv('MYAPP_UPLOAD_KEY_ALIAS') ?: System.getenv('ANDROID_KEY_ALIAS') ?: ''
+            def releaseKeyPass = findProperty('MYAPP_UPLOAD_KEY_PASSWORD') ?: System.getenv('MYAPP_UPLOAD_KEY_PASSWORD') ?: System.getenv('ANDROID_KEY_PASSWORD') ?: ''
+
+            if (releaseStorePath) {
+                storeFile file(releaseStorePath)
+            }
+            if (releaseStorePass) {
+                storePassword releaseStorePass
+            }
+            if (releaseKeyAlias) {
+                keyAlias releaseKeyAlias
+            }
+            if (releaseKeyPass) {
+                keyPassword releaseKeyPass
             }
         }
     }
@@ -120,8 +129,8 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
-            def hasReleaseKeystore = signingConfigs.release.storeFile != null && signingConfigs.release.storeFile.exists()
-            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            // Release AAB/APK builds must always sign with the configured release keystore (never debug.keystore).
+            signingConfig signingConfigs.release
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds
@@ -200,5 +209,34 @@ if (rootGoogleServicesFile.exists()) {
 }
 if (appGoogleServicesFile.exists()) {
     apply plugin: "com.google.gms.google-services"
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    def isReleaseTaskRequested = taskGraph.allTasks.any { task ->
+        def name = task.name.toLowerCase()
+        name.contains('release') && (
+            name.contains('assemble') ||
+            name.contains('bundle') ||
+            name.contains('package') ||
+            name.contains('sign') ||
+            name.contains('validate')
+        )
+    }
+    if (isReleaseTaskRequested) {
+        def rel = android.signingConfigs.release
+        if (rel.storeFile == null || !rel.storeFile.exists()) {
+            throw new GradleException(
+                "Missing Android release keystore (${rel.storeFile ?: 'unset'}). " +
+                "Release AAB/APK builds cannot fall back to debug.keystore. " +
+                "Configure MYAPP_UPLOAD_STORE_FILE (or GitHub secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)."
+            )
+        }
+        if (!rel.storePassword || !rel.keyAlias || !rel.keyPassword) {
+            throw new GradleException(
+                "Incomplete Android release signing credentials. " +
+                "Ensure MYAPP_UPLOAD_STORE_PASSWORD, MYAPP_UPLOAD_KEY_ALIAS, and MYAPP_UPLOAD_KEY_PASSWORD are all set."
+            )
+        }
+    }
 }
 
