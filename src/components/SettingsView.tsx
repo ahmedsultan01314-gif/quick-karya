@@ -618,7 +618,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               )}
               {notifPermission === 'granted' && (
-                <span className="text-[11px] font-bold text-emerald-600">Granted ✓</span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600">
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Granted</span>
+                </span>
               )}
             </div>
           </div>
@@ -694,7 +697,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   alt="Quick Karya Logo"
                   className="w-5 h-5 rounded-md object-cover border border-amber-400/70 shadow-xs shrink-0"
                 />
-                <span>{shareCopied ? '✓ App Invite Link Copied!' : 'Share Quick Karya App with Friends'}</span>
+                {shareCopied ? (
+                  <span className="inline-flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>App Invite Link Copied!</span>
+                  </span>
+                ) : (
+                  <span>Share Quick Karya App with Friends</span>
+                )}
               </span>
               <ChevronRight className="w-4 h-4 text-amber-600" />
             </button>
@@ -752,8 +762,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <ChevronRight className="w-4 h-4 text-gray-400" />
             </button>
             {clearedNotice && (
-              <p className="text-[11px] text-emerald-600 font-bold text-center">
-                ✓ Directory cache refreshed and synced with Cloud Firestore!
+              <p className="text-[11px] text-emerald-600 font-bold text-center inline-flex items-center justify-center gap-1 w-full">
+                <Check className="w-3.5 h-3.5 shrink-0" />
+                <span>Directory cache refreshed and synced with Cloud Firestore!</span>
               </p>
             )}
 
@@ -823,9 +834,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <p className="text-xs font-black text-[#001F3F] tracking-wide">Quick Karya v3.2.0</p>
           <p className="text-[11px] text-gray-500">
             Direct Artisan Call Directory • Zero Middlemen • 100% Free Contact
-          </p>
-          <p className="text-[10px] text-gray-400">
-            Connected to Cloud Firestore (Real-time Synced)
           </p>
         </div>
       </div>

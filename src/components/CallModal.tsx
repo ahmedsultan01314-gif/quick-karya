@@ -19,7 +19,8 @@ import {
   LocateFixed,
   Loader2,
   Compass,
-  AlertCircle
+  AlertCircle,
+  ExternalLink
 } from 'lucide-react';
 import { formatDistance } from '../utils/geo';
 import { formatWorkerPricing, isLateNightNow } from '../utils/pricing';
@@ -166,19 +167,19 @@ export const CallModal: React.FC<CallModalProps> = ({
       const lines = [
         `Hello ${worker.name}, I would like to book a ride via Quick Karya:`,
         ``,
-        `🚖 Vehicle: ${vehicleDesc}`,
-        `📍 Pickup Location: ${humanAddress}`,
-        `🎯 Drop Location: ${dropText}`,
-        ...(mapsUrl ? [`🗺️ Google Maps Navigation Pin: ${mapsUrl}`] : []),
-        `👤 Customer: ${customerName}`,
-        `💰 Quoted Rates: ${rateText}`,
+        `Vehicle: ${vehicleDesc}`,
+        `Pickup Location: ${humanAddress}`,
+        `Drop Location: ${dropText}`,
+        ...(mapsUrl ? [`Google Maps Navigation Pin: ${mapsUrl}`] : []),
+        `Customer: ${customerName}`,
+        `Quoted Rates: ${rateText}`,
         ``,
         `Please confirm your availability and arrival time. Thank you!`
       ];
       return lines.join('\n');
     } else {
-      const mapLine = mapsUrl ? `\n🗺️ Google Maps Navigation Pin: ${mapsUrl}` : '';
-      return `Hello ${worker.name}, I found your profile on Quick Karya for ${worker.category} service (Rates: ${rateText}).\n📍 Service Address: ${humanAddress}${mapLine}\n👤 Customer: ${customerName}\nPlease confirm if you are available. Thank you!`;
+      const mapLine = mapsUrl ? `\nGoogle Maps Navigation Pin: ${mapsUrl}` : '';
+      return `Hello ${worker.name}, I found your profile on Quick Karya for ${worker.category} service (Rates: ${rateText}).\nService Address: ${humanAddress}${mapLine}\nCustomer: ${customerName}\nPlease confirm if you are available. Thank you!`;
     }
   };
 
@@ -206,7 +207,7 @@ export const CallModal: React.FC<CallModalProps> = ({
     }
 
     // Set in-app alert toast notification
-    setCallAlertNotice(`📞 Calling ${worker.name}... Alert logged and sent to artisan device!`);
+    setCallAlertNotice(`Calling ${worker.name}... Alert logged and sent to artisan device!`);
 
     // Auto-copy ride summary to clipboard for convenient reference during the phone call
     const summaryText = isDriver
@@ -297,7 +298,7 @@ export const CallModal: React.FC<CallModalProps> = ({
     }
     const message = buildWhatsAppMessage();
 
-    setCallAlertNotice(`📍 GPS Pin & service alert sent to ${worker.name}! Worker notified.`);
+    setCallAlertNotice(`GPS Pin & service alert sent to ${worker.name}! Worker notified.`);
 
     if (currentUser) {
       fetch(getApiUrl('/api/service-requests'), {
@@ -493,9 +494,10 @@ export const CallModal: React.FC<CallModalProps> = ({
               <button
                 type="button"
                 onClick={() => setCallAlertNotice(null)}
-                className="text-xs text-amber-300 hover:text-white font-bold ml-2 p-1 cursor-pointer"
+                aria-label="Dismiss notification"
+                className="text-xs text-amber-300 hover:text-white font-bold ml-2 p-1 cursor-pointer inline-flex items-center justify-center"
               >
-                ✕
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
@@ -646,16 +648,18 @@ export const CallModal: React.FC<CallModalProps> = ({
 
               {sharedGpsCoords && (
                 <div className="p-2 bg-[#001F3F] rounded-lg border border-[#FFA500]/30 text-[11px] flex items-center justify-between text-amber-200">
-                  <span className="flex items-center gap-1 truncate mr-2 font-mono text-[10.5px]">
-                    📍 GPS: {sharedGpsCoords.lat.toFixed(4)}, {sharedGpsCoords.lng.toFixed(4)}
+                  <span className="flex items-center gap-1.5 truncate mr-2 font-mono text-[10.5px]">
+                    <MapPin className="w-3.5 h-3.5 text-[#FFA500] shrink-0" />
+                    <span className="truncate">GPS: {sharedGpsCoords.lat.toFixed(4)}, {sharedGpsCoords.lng.toFixed(4)}</span>
                   </span>
                   <a
                     href={`https://www.google.com/maps/search/?api=1&query=${sharedGpsCoords.lat.toFixed(5)},${sharedGpsCoords.lng.toFixed(5)}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="shrink-0 text-[#FFA500] hover:text-white font-bold underline flex items-center gap-0.5"
+                    className="shrink-0 text-[#FFA500] hover:text-white font-bold underline inline-flex items-center gap-1"
                   >
-                    View Map ↗
+                    <span>View Map</span>
+                    <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
               )}

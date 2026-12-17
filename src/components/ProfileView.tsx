@@ -387,9 +387,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setIsEditingName(false)}
-                      className="px-2 py-1 bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold rounded-lg shrink-0 cursor-pointer"
+                      aria-label="Cancel editing name"
+                      className="px-2 py-1 bg-white/20 hover:bg-white/30 text-white text-[11px] font-bold rounded-lg shrink-0 cursor-pointer inline-flex items-center justify-center"
                     >
-                      ✕
+                      <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                   {nameError && <p className="text-[10px] text-red-300">{nameError}</p>}

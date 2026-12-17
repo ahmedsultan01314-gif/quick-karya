@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { WorkerProfile, WorkerReview } from '../types';
-import { Star, Phone, MapPin, Briefcase, ShieldCheck, X, MessageSquare, Image as ImageIcon } from 'lucide-react';
+import { Star, Phone, MapPin, Briefcase, ShieldCheck, X, MessageSquare, Image as ImageIcon, ArrowRight } from 'lucide-react';
 import { fetchReviewsForWorker, sanitizeWorkPhotos } from '../firebase';
 
 interface WorkerDetailModalProps {
@@ -214,15 +214,17 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                   <MessageSquare className="w-4 h-4 text-amber-400" />
                   Customer Reviews & Ratings
                 </h4>
-                <p className="text-[11px] text-slate-300">
-                  ⭐ {(worker.rating || 5.0).toFixed(1)} average from {worker.reviewCount || 0} customer reviews
+                <p className="text-[11px] text-slate-300 flex items-center gap-1 mt-0.5">
+                  <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
+                  <span>{(worker.rating || 5.0).toFixed(1)} average from {worker.reviewCount || 0} customer reviews</span>
                 </p>
               </div>
               <button
                 onClick={() => onOpenRating(worker)}
-                className="py-1 px-2.5 bg-[#002b54] hover:bg-[#003d7a] text-amber-300 border border-[#FFA500]/50 rounded-lg text-xs font-bold cursor-pointer transition-colors shadow-xs"
+                className="py-1 px-2.5 bg-[#002b54] hover:bg-[#003d7a] text-amber-300 border border-[#FFA500]/50 rounded-lg text-xs font-bold cursor-pointer transition-colors shadow-xs inline-flex items-center gap-1"
               >
-                Rate Artisan ⭐
+                <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                <span>Rate Artisan</span>
               </button>
             </div>
 
@@ -235,9 +237,10 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                 </p>
                 <button
                   onClick={() => onOpenRating(worker)}
-                  className="text-xs font-bold text-amber-400 hover:text-amber-300 hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs font-bold text-amber-400 hover:text-amber-300 hover:underline cursor-pointer"
                 >
-                  Be the first to submit a review →
+                  <span>Be the first to submit a review</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             ) : (
@@ -249,9 +252,17 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-white">{rev.customerName}</span>
-                      <div className="flex items-center text-amber-400 font-bold">
-                        {'★'.repeat(rev.rating)}
-                        <span className="text-slate-600">{'★'.repeat(5 - rev.rating)}</span>
+                      <div className="flex items-center gap-0.5">
+                        {[1, 2, 3, 4, 5].map((s) => (
+                          <Star
+                            key={s}
+                            className={`w-3 h-3 ${
+                              s <= rev.rating
+                                ? 'fill-amber-400 text-amber-400'
+                                : 'text-slate-600'
+                            }`}
+                          />
+                        ))}
                       </div>
                     </div>
                     {rev.comment && (
@@ -276,7 +287,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
             className="flex-1 py-3 px-3 bg-[#002b54] hover:bg-[#003d7a] text-amber-300 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer border-2 border-[#FFA500]/60 hover:border-[#FFA500] shadow-xs active:scale-[0.98]"
           >
             <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-            <span>Rate Artisan ⭐</span>
+            <span>Rate Artisan</span>
           </button>
           <button
             onClick={() => {

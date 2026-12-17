@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { AppUser, UserRole } from '../types';
 import {
   ShieldCheck,
+  ArrowLeft,
   ArrowRight,
   Lock,
   Mail,
@@ -11,7 +12,10 @@ import {
   CheckCircle2,
   AlertCircle,
   Briefcase,
-  Users
+  Users,
+  X,
+  Zap,
+  Check
 } from 'lucide-react';
 import {
   signInWithGoogle,
@@ -199,9 +203,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           {!forceLogin && (
             <button
               onClick={onClose}
-              className="absolute top-3.5 right-3.5 text-amber-300 hover:text-white p-1 rounded-full cursor-pointer text-sm"
+              aria-label="Close modal"
+              className="absolute top-3.5 right-3.5 text-amber-300 hover:text-white p-1.5 rounded-full cursor-pointer inline-flex items-center justify-center"
             >
-              ✕
+              <X className="w-4 h-4" />
             </button>
           )}
 
@@ -223,11 +228,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </p>
           {step === 'google_sign_in' && (
             <div className="mt-2 flex items-center justify-center gap-2">
-              <span className="text-[10px] bg-white/10 text-amber-300 px-2 py-0.5 rounded-full font-semibold border border-amber-400/30">
-                ⚡ 100% Free Contact
+              <span className="inline-flex items-center gap-1 text-[10px] bg-white/10 text-amber-300 px-2.5 py-0.5 rounded-full font-semibold border border-amber-400/30">
+                <Zap className="w-3 h-3" />
+                <span>100% Free Contact</span>
               </span>
-              <span className="text-[10px] bg-white/10 text-amber-300 px-2 py-0.5 rounded-full font-semibold border border-amber-400/30">
-                🔒 No Password / OTP
+              <span className="inline-flex items-center gap-1 text-[10px] bg-white/10 text-amber-300 px-2.5 py-0.5 rounded-full font-semibold border border-amber-400/30">
+                <Lock className="w-3 h-3" />
+                <span>No Password / OTP</span>
               </span>
             </div>
           )}
@@ -412,9 +419,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowEmailForm(false)}
-                    className="w-full text-center text-[11px] text-gray-400 hover:text-gray-600 font-semibold cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-1.5 text-[11px] text-gray-400 hover:text-gray-600 font-semibold cursor-pointer"
                   >
-                    ← Back to Google Sign-In
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Back to Google Sign-In</span>
                   </button>
                 </form>
               )}
@@ -480,8 +488,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-gray-900">I am a Customer</span>
                       {selectedRole === 'customer' && (
-                        <span className="text-[#001F3F] bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md font-bold text-[10.5px] shrink-0">
-                          ✓ Selected
+                        <span className="inline-flex items-center gap-1 text-[#001F3F] bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md font-bold text-[10.5px] shrink-0">
+                          <Check className="w-3 h-3 stroke-[2.5]" />
+                          <span>Selected</span>
                         </span>
                       )}
                     </div>
@@ -514,8 +523,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-gray-900">I am an Artisan / Worker</span>
                       {selectedRole === 'worker' && (
-                        <span className="text-[#001F3F] bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md font-bold text-[10.5px] shrink-0">
-                          ✓ Selected
+                        <span className="inline-flex items-center gap-1 text-[#001F3F] bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md font-bold text-[10.5px] shrink-0">
+                          <Check className="w-3 h-3 stroke-[2.5]" />
+                          <span>Selected</span>
                         </span>
                       )}
                     </div>
@@ -533,7 +543,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 disabled={loading}
                 className="w-full py-3.5 bg-[#001F3F] hover:bg-[#002e5d] active:bg-[#00162e] text-[#FFD700] border-2 border-[#FFA500] text-xs font-extrabold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 mt-1"
               >
-                {loading ? 'Configuring Profile...' : 'OK, Continue →'}
+                <span>{loading ? 'Configuring Profile...' : 'OK, Continue'}</span>
+                {!loading && <ArrowRight className="w-4 h-4" />}
               </button>
             </div>
           )}

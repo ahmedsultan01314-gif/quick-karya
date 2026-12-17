@@ -20,6 +20,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
 
 // Blinkit-Style StatusBar component supporting style, backgroundColor and translucent props
 const StatusBar = ExpoStatusBar as React.ComponentType<{
@@ -120,7 +121,40 @@ const INSTAGRAM_PROFILE_URL = 'https://www.instagram.com/quickkarya';
 const AnimatedView = Animated.View as any;
 const AnimatedText = Animated.Text as any;
 
-
+function getCategoryIonicon(categoryName: string): keyof typeof Ionicons.glyphMap {
+  switch (categoryName) {
+    case 'Plumber':
+      return 'build-outline';
+    case 'Electrician':
+      return 'flash-outline';
+    case 'Carpenter':
+      return 'hammer-outline';
+    case 'Security Guard':
+      return 'shield-checkmark-outline';
+    case 'Painter':
+      return 'color-palette-outline';
+    case 'Driver':
+      return 'car-outline';
+    case 'Rajmistri / Mason':
+      return 'business-outline';
+    case 'Labour / Helper':
+      return 'people-outline';
+    case 'Welder':
+      return 'flame-outline';
+    case 'Pest Control':
+      return 'bug-outline';
+    case 'Laundry / Clothes Wash':
+      return 'shirt-outline';
+    case 'Hotel Staff':
+      return 'bed-outline';
+    case 'Restaurant Staff':
+      return 'restaurant-outline';
+    case 'Bike & Car Mechanic / Road Help':
+      return 'construct-outline';
+    default:
+      return 'construct-outline';
+  }
+}
 
 type NavOutlineIconName = 'home' | 'register' | 'categories' | 'profile';
 
@@ -409,7 +443,7 @@ function NativeApp() {
     category: string;
     title?: string;
     message?: string;
-    icon?: string;
+    icon?: keyof typeof Ionicons.glyphMap;
   } | null>(null);
   const seenWorkerNotifIdsRef = useRef<Set<string>>(new Set());
   const [nativeCallHistory, setNativeCallHistory] = useState<CallLogRecord[]>(() => {
@@ -1091,7 +1125,7 @@ function NativeApp() {
         setUserLocationName(`${detectedCity}, ${detectedState}`);
         Alert.alert(
           'GPS Location Auto-Filled',
-          `✓ Detected: ${detectedCity}, ${detectedState} ${detectedPin ? `(${detectedPin})` : ''}`
+          `Detected: ${detectedCity}, ${detectedState} ${detectedPin ? `(${detectedPin})` : ''}`
         );
       } else {
         Alert.alert('GPS Location', `Coordinates updated: ${loc.coords.latitude.toFixed(4)}, ${loc.coords.longitude.toFixed(4)}`);
@@ -1169,7 +1203,7 @@ function NativeApp() {
           setActiveCallAlert({
             workerName: String(data.customerName || 'Customer'),
             category: String(data.category || 'Service'),
-            icon: '🔔',
+            icon: 'notifications-outline',
             title: String(content.title || 'Quick Karya — New Work Inquiry'),
             message: String(content.body || 'You have a new work inquiry on Quick Karya.')
           });
@@ -1187,7 +1221,7 @@ function NativeApp() {
           setActiveCallAlert({
             workerName: String(data.customerName || 'Customer'),
             category: String(data.category || 'Service'),
-            icon: '🔔',
+            icon: 'notifications-outline',
             title: String(content.title || 'Quick Karya — New Work Inquiry'),
             message: String(content.body)
           });
@@ -1606,7 +1640,7 @@ function NativeApp() {
       }
     }
     if (Platform.OS === 'android' && ToastAndroid) {
-      ToastAndroid.show('✓ Profile photo framed and saved!', ToastAndroid.SHORT);
+      ToastAndroid.show('Profile photo framed and saved!', ToastAndroid.SHORT);
     }
   };
 
@@ -1646,7 +1680,7 @@ function NativeApp() {
       }
       setIsEditingProfileName(false);
       if (Platform.OS === 'android' && ToastAndroid) {
-        ToastAndroid.show('✓ Display name updated!', ToastAndroid.SHORT);
+        ToastAndroid.show('Display name updated!', ToastAndroid.SHORT);
       }
     } finally {
       setSavingProfileName(false);
@@ -1743,7 +1777,7 @@ function NativeApp() {
         })
       }).catch(() => {});
       if (Platform.OS === 'android' && ToastAndroid) {
-        ToastAndroid.show('✓ Work portfolio updated!', ToastAndroid.SHORT);
+        ToastAndroid.show('Work portfolio updated!', ToastAndroid.SHORT);
       }
     } catch (err: any) {
       Alert.alert('Upload Failed', err?.message || 'Could not update work photos.');
@@ -1885,7 +1919,7 @@ function NativeApp() {
       } else {
         setRegWorkPhotos(nextList);
         if (Platform.OS === 'android' && ToastAndroid) {
-          ToastAndroid.show('✓ Work photo optimized & added!', ToastAndroid.SHORT);
+          ToastAndroid.show('Work photo optimized & added!', ToastAndroid.SHORT);
         }
         setSavingWorkPhoto(false);
       }
@@ -1934,7 +1968,7 @@ function NativeApp() {
     setActiveCallAlert({
       workerName: workerName || resolvedWorkerMeta?.name || 'Artisan',
       category: workerCategory || resolvedWorkerMeta?.category || 'Artisan',
-      icon: '📞',
+      icon: 'call-outline',
       title: `Calling ${workerName || resolvedWorkerMeta?.name || 'Artisan'} (${workerCategory || resolvedWorkerMeta?.category || 'Artisan'})`,
       message: `Work inquiry notification sent to ${workerName || resolvedWorkerMeta?.name || 'Artisan'}${cleanLoc ? ` from ${cleanLoc}` : ''}.`
     });
@@ -2073,7 +2107,7 @@ function NativeApp() {
     setActiveCallAlert({
       workerName: worker.name,
       category: worker.category,
-      icon: '📍',
+      icon: 'location-outline',
       title: `GPS Pin & Inquiry Sent (${worker.name})`,
       message: `GPS location pin and ${worker.category} work inquiry alert sent to ${worker.name} (${cleanGpsLoc || addressText}).`
     });
@@ -2101,8 +2135,8 @@ function NativeApp() {
     ).catch(() => {});
 
     const msg = isDriver
-      ? `Hello ${worker.name}, I would like to book a ride via Quick Karya:\n📍 Pickup: ${addressText}\n🎯 Drop: ${overrideDrop?.trim() || 'Full Day / As required'}\n🗺️ Google Maps Pin: ${mapsUrl}\n👤 Customer: ${customerName}\nPlease confirm your availability. Thank you!`
-      : `Hello ${worker.name}, here is my service location for Quick Karya (${worker.category}):\n📍 Address: ${addressText}\n🗺️ Google Maps Navigation Pin: ${mapsUrl}\n👤 Customer: ${customerName}\nPlease navigate to this location. Thank you!`;
+      ? `Hello ${worker.name}, I would like to book a ride via Quick Karya:\nPickup: ${addressText}\nDrop: ${overrideDrop?.trim() || 'Full Day / As required'}\nGoogle Maps Pin: ${mapsUrl}\nCustomer: ${customerName}\nPlease confirm your availability. Thank you!`
+      : `Hello ${worker.name}, here is my service location for Quick Karya (${worker.category}):\nAddress: ${addressText}\nGoogle Maps Navigation Pin: ${mapsUrl}\nCustomer: ${customerName}\nPlease navigate to this location. Thank you!`;
 
     // Save WhatsApp sharing to shared Call History
     try {
@@ -2130,7 +2164,7 @@ function NativeApp() {
     } catch {}
 
     if (Platform.OS === 'android' && ToastAndroid) {
-      ToastAndroid.show('📍 Service alert logged! Opening WhatsApp with GPS Map Pin...', ToastAndroid.LONG);
+      ToastAndroid.show('Service alert logged! Opening WhatsApp with GPS Map Pin...', ToastAndroid.LONG);
     }
 
     Linking.openURL(`https://wa.me/${targetPhone}?text=${encodeURIComponent(msg)}`).catch(() => {
@@ -2523,9 +2557,11 @@ function NativeApp() {
           onPress={() => setIsLocationModalOpen(true)}
           activeOpacity={0.8}
         >
-          <Text style={styles.locationPillText} numberOfLines={1}>
-            {gpsLoading ? '📍 Locating...' : `📍 ${userLocationName} ▾`}
+          <Ionicons name="location-outline" size={13} color="#F5B800" style={{ flexShrink: 0 }} />
+          <Text style={[styles.locationPillText, { flexShrink: 1 }]} numberOfLines={1} ellipsizeMode="tail">
+            {gpsLoading ? 'Locating...' : userLocationName}
           </Text>
+          <Ionicons name="chevron-down" size={13} color="#F5B800" style={{ flexShrink: 0 }} />
         </TouchableOpacity>
       </View>
 
@@ -2533,7 +2569,7 @@ function NativeApp() {
       {activeCallAlert && (
         <View style={styles.inAppCallAlertBanner}>
           <View style={styles.inAppCallAlertIconBadge}>
-            <Text style={styles.inAppCallAlertIcon}>{activeCallAlert.icon || '📞'}</Text>
+            <Ionicons name={activeCallAlert.icon || 'call-outline'} size={18} color="#001F3F" />
           </View>
           <View style={styles.inAppCallAlertContent}>
             <Text style={styles.inAppCallAlertTitle}>
@@ -2546,8 +2582,9 @@ function NativeApp() {
           <TouchableOpacity
             onPress={() => setActiveCallAlert(null)}
             style={styles.inAppCallAlertClose}
+            accessibilityLabel="Dismiss alert"
           >
-            <Text style={styles.inAppCallAlertCloseText}>✕</Text>
+            <Ionicons name="close" size={16} color="#94a3b8" />
           </TouchableOpacity>
         </View>
       )}
@@ -2633,30 +2670,39 @@ function NativeApp() {
               >
                 {(
                   [
-                    { key: 'all', label: 'All Drivers' },
-                    { key: 'personal', label: '🚗 Personal & Family' },
-                    { key: 'commercial', label: '🚛 Commercial Freight' },
-                    { key: 'heavy', label: '🚜 JCB & Heavy Machinery' }
-                  ] as { key: DriverSubCategory; label: string }[]
-                ).map((sub) => (
-                  <TouchableOpacity
-                    key={sub.key}
-                    style={[
-                      styles.categoryPill,
-                      driverSubFilter === sub.key && styles.categoryPillActive
-                    ]}
-                    onPress={() => setDriverSubFilter(sub.key)}
-                  >
-                    <Text
+                    { key: 'all', label: 'All Drivers', icon: 'apps-outline' },
+                    { key: 'personal', label: 'Personal & Family', icon: 'car-outline' },
+                    { key: 'commercial', label: 'Commercial Freight', icon: 'cube-outline' },
+                    { key: 'heavy', label: 'JCB & Heavy Machinery', icon: 'construct-outline' }
+                  ] as { key: DriverSubCategory; label: string; icon: keyof typeof Ionicons.glyphMap }[]
+                ).map((sub) => {
+                  const isSubActive = driverSubFilter === sub.key;
+                  return (
+                    <TouchableOpacity
+                      key={sub.key}
                       style={[
-                        styles.categoryPillText,
-                        driverSubFilter === sub.key && styles.categoryPillTextActive
+                        styles.categoryPill,
+                        { flexDirection: 'row', alignItems: 'center', gap: 5 },
+                        isSubActive && styles.categoryPillActive
                       ]}
+                      onPress={() => setDriverSubFilter(sub.key)}
                     >
-                      {sub.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+                      <Ionicons
+                        name={sub.icon}
+                        size={12}
+                        color={isSubActive ? '#001F3F' : '#cbd5e1'}
+                      />
+                      <Text
+                        style={[
+                          styles.categoryPillText,
+                          isSubActive && styles.categoryPillTextActive
+                        ]}
+                      >
+                        {sub.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </ScrollView>
             )}
           </View>
@@ -2689,7 +2735,7 @@ function NativeApp() {
             {filteredWorkers.length === 0 ? (
               <View style={styles.emptyCard}>
                 <View style={styles.emptyIconCircle}>
-                  <Text style={styles.emptyIconText}>👥</Text>
+                  <Ionicons name="people-outline" size={30} color="#001F3F" />
                 </View>
                 <Text style={styles.emptyTitle}>
                   {areaScopedWorkers.length === 0
@@ -2717,9 +2763,12 @@ function NativeApp() {
                     }
                   }}
                 >
+                  {areaScopedWorkers.length === 0 && (
+                    <Ionicons name="add-circle-outline" size={16} color="#001F3F" />
+                  )}
                   <Text style={styles.emptyButtonText}>
                     {areaScopedWorkers.length === 0
-                      ? '➕ Register as First Artisan'
+                      ? 'Register as First Artisan'
                       : 'Show All Artisans'}
                   </Text>
                 </TouchableOpacity>
@@ -2754,9 +2803,12 @@ function NativeApp() {
                     {/* Slim Banner for Bike & Car Mechanic / Road Help */}
                     {isEmergency && (
                       <View style={styles.cardEmergencyTopBanner}>
-                        <Text style={styles.cardEmergencyBannerText}>
-                          🔧 VEHICLE & ROAD HELP
-                        </Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                          <Ionicons name="construct-outline" size={11} color="#ffffff" />
+                          <Text style={styles.cardEmergencyBannerText}>
+                            VEHICLE & ROAD HELP
+                          </Text>
+                        </View>
                         <View style={styles.cardEmergencyOnCallBadge}>
                           <Text style={styles.cardEmergencyOnCallText}>
                             DIRECT CALL
@@ -2802,15 +2854,14 @@ function NativeApp() {
                               </Text>
                               {(worker.isVerified ?? worker.verified) ? (
                                 <View style={styles.cardVerifiedBadge}>
-                                  <Text style={styles.cardVerifiedBadgeText}>
-                                    ✓
-                                  </Text>
+                                  <Ionicons name="checkmark" size={10} color="#B45309" />
                                 </View>
                               ) : null}
                             </View>
                             <View style={styles.cardRatingBadge}>
+                              <Ionicons name="star" size={11} color="#F59E0B" />
                               <Text style={styles.cardRatingText}>
-                                ⭐ {(worker.rating || 5.0).toFixed(1)}
+                                {(worker.rating || 5.0).toFixed(1)}
                               </Text>
                             </View>
                           </View>
@@ -2822,9 +2873,12 @@ function NativeApp() {
                           </Text>
 
                           <View style={styles.cardLocationRow}>
-                            <Text style={styles.cardLocationText} numberOfLines={1}>
-                              📍 {worker.city}{worker.state ? `, ${worker.state}` : ''}
-                            </Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 1 }}>
+                              <Ionicons name="location-outline" size={11} color="#6b7280" style={{ flexShrink: 0 }} />
+                              <Text style={styles.cardLocationText} numberOfLines={1}>
+                                {worker.city}{worker.state ? `, ${worker.state}` : ''}
+                              </Text>
+                            </View>
                             {worker.distanceKm !== undefined && (
                               <View style={styles.distanceBadge}>
                                 <Text style={styles.distanceBadgeText}>
@@ -2834,12 +2888,13 @@ function NativeApp() {
                             )}
                             {portfolioCount > 0 && (
                               <View style={styles.cardPortfolioPill}>
+                                <Ionicons name="images-outline" size={10} color="#1e3a8a" />
                                 <Text style={styles.cardPortfolioPillText}>
-                                  📷 {portfolioCount}
+                                  {portfolioCount}
                                 </Text>
                               </View>
                             )}
-                            <Text style={styles.cardTapHint}>View ›</Text>
+                            <Text style={styles.cardTapHint}>View</Text>
                           </View>
                         </View>
                       </TouchableOpacity>
@@ -2854,8 +2909,13 @@ function NativeApp() {
                           onPress={() => openCallDispatchModal(worker)}
                           activeOpacity={0.85}
                         >
-                          <Text style={styles.callNowButtonCompactText}>
-                            📞 Call
+                          <Ionicons
+                            name="call-outline"
+                            size={13}
+                            color={isEmergency ? '#ffffff' : '#001F3F'}
+                          />
+                          <Text style={[styles.callNowButtonCompactText, isEmergency && { color: '#ffffff' }]}>
+                            Call
                           </Text>
                         </TouchableOpacity>
 
@@ -2864,8 +2924,9 @@ function NativeApp() {
                           onPress={() => handleShareGpsWithWorker(worker)}
                           activeOpacity={0.85}
                         >
+                          <Ionicons name="location-outline" size={13} color="#FFD700" />
                           <Text style={styles.shareGpsCompactBtnText}>
-                            📍 GPS Pin
+                            GPS Pin
                           </Text>
                         </TouchableOpacity>
 
@@ -2874,8 +2935,9 @@ function NativeApp() {
                           onPress={() => handleOpenRating(worker)}
                           activeOpacity={0.85}
                         >
+                          <Ionicons name="star-outline" size={13} color="#001F3F" />
                           <Text style={styles.rateArtisanCompactBtnText}>
-                            ⭐ Rate
+                            Rate
                           </Text>
                         </TouchableOpacity>
                       </View>
@@ -2922,19 +2984,21 @@ function NativeApp() {
             </Text>
 
             <View style={styles.emergencyFooter}>
-              <Text style={styles.emergencyTeamCount}>
-                🔧 {areaScopedWorkers.filter((w) => w.category === 'Bike & Car Mechanic / Road Help').length} local mechanics registered
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Ionicons name="construct-outline" size={14} color="#081B33" />
+                <Text style={styles.emergencyTeamCount}>
+                  {areaScopedWorkers.filter((w) => w.category === 'Bike & Car Mechanic / Road Help').length} local mechanics registered
+                </Text>
+              </View>
               <TouchableOpacity
-                style={styles.emergencyActionBtn}
+                style={[styles.emergencyActionBtn, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}
                 onPress={() => {
                   setSelectedCategory('Bike & Car Mechanic / Road Help');
                   setActiveTab('home');
                 }}
               >
-                <Text style={styles.emergencyActionBtnText}>
-                  View Artisans →
-                </Text>
+                <Text style={styles.emergencyActionBtnText}>View Artisans</Text>
+                <Ionicons name="arrow-forward" size={12} color="#F5B800" />
               </TouchableOpacity>
             </View>
           </View>
@@ -2959,35 +3023,7 @@ function NativeApp() {
               >
                 <View style={styles.categoryCardTop}>
                   <View style={styles.categoryIconSquare}>
-                    <Text style={styles.categoryIconEmoji}>
-                      {cat.name === 'Plumber'
-                        ? '🔧'
-                        : cat.name === 'Electrician'
-                        ? '⚡'
-                        : cat.name === 'Carpenter'
-                        ? '🔨'
-                        : cat.name === 'Security Guard'
-                        ? '🛡️'
-                        : cat.name === 'Painter'
-                        ? '🎨'
-                        : cat.name === 'Driver'
-                        ? '🚗'
-                        : cat.name === 'Rajmistri / Mason'
-                        ? '🧱'
-                        : cat.name === 'Labour / Helper'
-                        ? '👷'
-                        : cat.name === 'Welder'
-                        ? '🔥'
-                        : cat.name === 'Pest Control'
-                        ? '🐜'
-                        : cat.name === 'Laundry / Clothes Wash'
-                        ? '🧺'
-                        : cat.name === 'Hotel Staff'
-                        ? '🏨'
-                        : cat.name === 'Restaurant Staff'
-                        ? '🍽️'
-                        : '🛠️'}
-                    </Text>
+                    <Ionicons name={getCategoryIonicon(cat.name)} size={20} color="#081B33" />
                   </View>
                   <View style={styles.categoryCardInfo}>
                     <Text style={styles.categoryCardName}>{cat.name}</Text>
@@ -3006,9 +3042,10 @@ function NativeApp() {
 
                 <View style={styles.categoryCardBottom}>
                   <Text style={styles.categoryAvgRate}>Direct Dial Contact</Text>
-                  <Text style={styles.categoryCardAction}>
-                    View Artisans →
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <Text style={styles.categoryCardAction}>View Artisans</Text>
+                    <Ionicons name="arrow-forward" size={13} color="#FFA500" />
+                  </View>
                 </View>
               </TouchableOpacity>
             );
@@ -3021,8 +3058,9 @@ function NativeApp() {
         <View style={styles.tabScreenWrapper}>
           {/* Navigation Header without Done Button */}
           <View style={styles.instaHeaderBar}>
-            <TouchableOpacity onPress={() => setActiveTab('home')} style={styles.instaHeaderLeftBtn} activeOpacity={0.7}>
-              <Text style={styles.instaHeaderBackText}>‹ Home</Text>
+            <TouchableOpacity onPress={() => setActiveTab('home')} style={[styles.instaHeaderLeftBtn, { flexDirection: 'row', alignItems: 'center', gap: 2 }]} activeOpacity={0.7}>
+              <Ionicons name="chevron-back" size={16} color="#FFD700" />
+              <Text style={styles.instaHeaderBackText}>Home</Text>
             </TouchableOpacity>
             <Text style={styles.instaHeaderTitle}>Register Artisan</Text>
             <View style={{ width: 60 }} />
@@ -3035,7 +3073,7 @@ function NativeApp() {
             /* SUCCESS CONFIRMATION CARD */
             <View style={styles.successCard}>
               <View style={styles.successIconBadge}>
-                <Text style={styles.successIconEmoji}>🎉</Text>
+                <Ionicons name="checkmark-circle-outline" size={34} color="#059669" />
               </View>
               <Text style={styles.successTitle}>Welcome to Quick Karya!</Text>
               <Text style={styles.successSubtitle}>
@@ -3063,7 +3101,7 @@ function NativeApp() {
               </View>
 
               <TouchableOpacity
-                style={styles.primaryActionButton}
+                style={[styles.primaryActionButton, { flexDirection: 'row', justifyContent: 'center', gap: 6 }]}
                 onPress={() => {
                   setSelectedCategory(regSuccessWorker.category);
                   setRegSuccessWorker(null);
@@ -3071,8 +3109,9 @@ function NativeApp() {
                 }}
               >
                 <Text style={styles.primaryActionButtonText}>
-                  View Your Profile in Directory →
+                  View Your Profile in Directory
                 </Text>
+                <Ionicons name="arrow-forward" size={15} color="#ffffff" />
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -3106,13 +3145,17 @@ function NativeApp() {
                 <View style={styles.photoPreviewRow}>
                   <Image source={{ uri: regPhoto }} style={styles.photoPreviewImg} />
                   <View style={styles.photoPreviewActions}>
-                    <Text style={styles.photoAttachedText}>✓ Photo Selected</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                      <Ionicons name="checkmark-circle-outline" size={14} color="#059669" />
+                      <Text style={styles.photoAttachedText}>Photo Selected</Text>
+                    </View>
                     <View style={styles.photoButtonRow}>
                       <TouchableOpacity
                         style={styles.photoActionButton}
                         onPress={() => openCropModalWithUri(regPhoto)}
                       >
-                        <Text style={styles.photoActionButtonText}>✂️ Crop</Text>
+                        <Ionicons name="crop-outline" size={12} color="#001F3F" />
+                        <Text style={styles.photoActionButtonText}>Crop</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
                         style={styles.photoActionButton}
@@ -3136,13 +3179,15 @@ function NativeApp() {
                       style={styles.pickerBtn}
                       onPress={handlePickFromGallery}
                     >
-                      <Text style={styles.pickerBtnText}>🖼️ Choose Gallery</Text>
+                      <Ionicons name="images-outline" size={15} color="#001F3F" />
+                      <Text style={styles.pickerBtnText}>Choose Gallery</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={styles.pickerBtn}
                       onPress={handleTakePhoto}
                     >
-                      <Text style={styles.pickerBtnText}>📷 Open Camera</Text>
+                      <Ionicons name="camera-outline" size={15} color="#001F3F" />
+                      <Text style={styles.pickerBtnText}>Open Camera</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -3167,14 +3212,14 @@ function NativeApp() {
                   onPress={() => setIsAllCategoriesModalOpen(true)}
                 >
                   <Text style={styles.scrollIndicatorDots}>•••</Text>
-                  <AnimatedText
+                  <AnimatedView
                     style={[
-                      styles.scrollIndicatorArrow,
+                      { marginRight: 4 },
                       { transform: [{ translateX: categoryScrollArrowAnim }] }
                     ]}
                   >
-                    →
-                  </AnimatedText>
+                    <Ionicons name="arrow-forward" size={12} color="#b45309" />
+                  </AnimatedView>
                   <Text style={styles.scrollIndicatorLabel}>View All ({CATEGORIES.length})</Text>
                 </TouchableOpacity>
               </View>
@@ -3206,7 +3251,7 @@ function NativeApp() {
                       >
                         {isSelected && (
                           <View style={styles.categoryTickIcon}>
-                            <Text style={styles.categoryTickIconText}>✓</Text>
+                            <Ionicons name="checkmark" size={10} color="#001F3F" />
                           </View>
                         )}
                         <Text
@@ -3237,7 +3282,7 @@ function NativeApp() {
                     ]}
                   >
                     <Text style={styles.categoryRightArrowDots}>••</Text>
-                    <Text style={styles.categoryRightArrowText}>→</Text>
+                    <Ionicons name="arrow-forward" size={13} color="#92400e" />
                   </AnimatedView>
                 </TouchableOpacity>
               </View>
@@ -3253,16 +3298,20 @@ function NativeApp() {
                         onPress={() => setRegSubRole(regSubRole === role ? '' : role)}
                         style={[
                           styles.subRoleBtn,
+                          { flexDirection: 'row', alignItems: 'center', gap: 5 },
                           regSubRole === role && styles.subRoleBtnActive
                         ]}
                       >
+                        {regSubRole === role && (
+                          <Ionicons name="checkmark" size={12} color="#ffffff" />
+                        )}
                         <Text
                           style={[
                             styles.subRoleBtnText,
                             regSubRole === role && styles.subRoleBtnTextActive
                           ]}
                         >
-                          {regSubRole === role ? `✓ ${role}` : role}
+                          {role}
                         </Text>
                       </TouchableOpacity>
                     ))}
@@ -3300,8 +3349,9 @@ function NativeApp() {
                   onPress={handleUseGpsInForm}
                   disabled={formGpsLoading}
                 >
+                  <Ionicons name="location-outline" size={13} color="#001F3F" />
                   <Text style={styles.gpsAutoFillBtnText}>
-                    {formGpsLoading ? '📍 Locating...' : '📍 Use Current Location'}
+                    {formGpsLoading ? 'Locating...' : 'Use Current Location'}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -3309,15 +3359,16 @@ function NativeApp() {
               {/* State Dropdown Trigger */}
               <Text style={styles.inputLabel}>State *</Text>
               <TouchableOpacity
-                style={styles.dropdownTrigger}
+                style={[styles.dropdownTrigger, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
                 onPress={() => {
                   setStateSearchText('');
                   setIsStateModalOpen(true);
                 }}
               >
                 <Text style={styles.dropdownTriggerText} numberOfLines={1}>
-                  {regState} ▼
+                  {regState}
                 </Text>
+                <Ionicons name="chevron-down" size={15} color="#001F3F" />
               </TouchableOpacity>
 
               {/* Dynamic City Selection: Combo-Box with State Filtering & Free Manual Typing */}
@@ -3337,13 +3388,14 @@ function NativeApp() {
                   onChangeText={setRegCity}
                 />
                 <TouchableOpacity
-                  style={styles.cityComboDropdownBtn}
+                  style={[styles.cityComboDropdownBtn, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}
                   onPress={() => {
                     setCitySearchText('');
                     setIsCityModalOpen(true);
                   }}
                 >
-                  <Text style={styles.cityComboDropdownText}>Pick ▼</Text>
+                  <Text style={styles.cityComboDropdownText}>Pick</Text>
+                  <Ionicons name="chevron-down" size={13} color="#001F3F" />
                 </TouchableOpacity>
               </View>
 
@@ -3403,14 +3455,16 @@ function NativeApp() {
                   disabled={savingWorkPhoto}
                   onPress={() => handlePickWorkPhoto('gallery', 'register')}
                 >
-                  <Text style={styles.pickerBtnText}>🖼️ + Add from Gallery</Text>
+                  <Ionicons name="images-outline" size={15} color="#001F3F" />
+                  <Text style={styles.pickerBtnText}>Add from Gallery</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.pickerBtn}
                   disabled={savingWorkPhoto}
                   onPress={() => handlePickWorkPhoto('camera', 'register')}
                 >
-                  <Text style={styles.pickerBtnText}>📷 + Take Photo</Text>
+                  <Ionicons name="camera-outline" size={15} color="#001F3F" />
+                  <Text style={styles.pickerBtnText}>Take Photo</Text>
                 </TouchableOpacity>
               </View>
 
@@ -3425,8 +3479,9 @@ function NativeApp() {
 
               {regWorkPhotos.length === 0 ? (
                 <View style={styles.workPhotosEmptyBox}>
+                  <Ionicons name="images-outline" size={18} color="#64748b" style={{ marginBottom: 4 }} />
                   <Text style={styles.workPhotosEmptyText}>
-                    📷 No work photos added yet. Upload photos of your completed work so customers can trust your skill.
+                    No work photos added yet. Upload photos of your completed work so customers can trust your skill.
                   </Text>
                 </View>
               ) : (
@@ -3449,7 +3504,7 @@ function NativeApp() {
                         onPress={() => handleRemoveWorkPhoto(idx, 'register')}
                         accessibilityLabel="Remove work photo"
                       >
-                        <Text style={styles.workPhotoDeleteText}>✕</Text>
+                        <Ionicons name="close" size={12} color="#ffffff" />
                       </TouchableOpacity>
                     </View>
                   ))}
@@ -3461,8 +3516,9 @@ function NativeApp() {
                 style={styles.submitButton}
                 onPress={handleRegisterSubmit}
               >
+                <Ionicons name="checkmark-circle-outline" size={17} color="#001F3F" />
                 <Text style={styles.submitButtonText}>
-                  {hasActiveWorkerProfile ? '✓ Update Artisan Profile' : '✓ Publish Free Profile'}
+                  {hasActiveWorkerProfile ? 'Update Artisan Profile' : 'Publish Free Profile'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -3494,8 +3550,12 @@ function NativeApp() {
                       Tap any category to select
                     </Text>
                   </View>
-                  <TouchableOpacity onPress={() => setIsAllCategoriesModalOpen(false)}>
-                    <Text style={styles.modalCloseText}>✕ Close</Text>
+                  <TouchableOpacity
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                    onPress={() => setIsAllCategoriesModalOpen(false)}
+                  >
+                    <Ionicons name="close" size={16} color="#FFA500" />
+                    <Text style={styles.modalCloseText}>Close</Text>
                   </TouchableOpacity>
                 </View>
 
@@ -3542,9 +3602,7 @@ function NativeApp() {
                           </View>
                           {isSelected && (
                             <View style={styles.allCategoryGridCheck}>
-                              <Text style={{ color: '#FFD700', fontSize: 10, fontWeight: '900' }}>
-                                ✓
-                              </Text>
+                              <Ionicons name="checkmark" size={11} color="#FFD700" />
                             </View>
                           )}
                         </TouchableOpacity>
@@ -3567,8 +3625,12 @@ function NativeApp() {
               <View style={styles.modalContent}>
                 <View style={styles.modalHeader}>
                   <Text style={styles.modalTitle}>Select State</Text>
-                  <TouchableOpacity onPress={() => setIsStateModalOpen(false)}>
-                    <Text style={styles.modalCloseText}>✕ Close</Text>
+                  <TouchableOpacity
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                    onPress={() => setIsStateModalOpen(false)}
+                  >
+                    <Ionicons name="close" size={16} color="#FFA500" />
+                    <Text style={styles.modalCloseText}>Close</Text>
                   </TouchableOpacity>
                 </View>
                 <TextInput
@@ -3626,8 +3688,12 @@ function NativeApp() {
                   <Text style={styles.modalTitle}>
                     Cities in {regState} ({getCitiesForState(regState).length})
                   </Text>
-                  <TouchableOpacity onPress={() => setIsCityModalOpen(false)}>
-                    <Text style={styles.modalCloseText}>✕ Close</Text>
+                  <TouchableOpacity
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                    onPress={() => setIsCityModalOpen(false)}
+                  >
+                    <Ionicons name="close" size={16} color="#FFA500" />
+                    <Text style={styles.modalCloseText}>Close</Text>
                   </TouchableOpacity>
                 </View>
                 <TextInput
@@ -3639,14 +3705,15 @@ function NativeApp() {
                 />
                 {citySearchText.trim() !== '' && (
                   <TouchableOpacity
-                    style={styles.modalCustomOption}
+                    style={[styles.modalCustomOption, { flexDirection: 'row', alignItems: 'center', gap: 6 }]}
                     onPress={() => {
                       setRegCity(citySearchText.trim());
                       setIsCityModalOpen(false);
                     }}
                   >
+                    <Ionicons name="create-outline" size={14} color="#FFD700" />
                     <Text style={styles.modalCustomOptionText}>
-                      ✍️ Use custom city: &quot;{citySearchText.trim()}&quot;
+                      Use custom city: &quot;{citySearchText.trim()}&quot;
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -3661,6 +3728,7 @@ function NativeApp() {
                         key={c}
                         style={[
                           styles.modalListItem,
+                          { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
                           regCity.toLowerCase() === c.toLowerCase() && styles.modalListItemActive
                         ]}
                         onPress={() => {
@@ -3677,7 +3745,7 @@ function NativeApp() {
                           {c}
                         </Text>
                         {regCity.toLowerCase() === c.toLowerCase() && (
-                          <Text style={styles.modalCheckText}>✓</Text>
+                          <Ionicons name="checkmark" size={16} color="#FFA500" />
                         )}
                       </TouchableOpacity>
                     ))}
@@ -3694,8 +3762,9 @@ function NativeApp() {
         <View style={styles.tabScreenWrapper}>
           {/* Navigation Header without Done Button */}
           <View style={styles.instaHeaderBar}>
-            <TouchableOpacity onPress={() => setActiveTab('home')} style={styles.instaHeaderLeftBtn} activeOpacity={0.7}>
-              <Text style={styles.instaHeaderBackText}>‹ Home</Text>
+            <TouchableOpacity onPress={() => setActiveTab('home')} style={[styles.instaHeaderLeftBtn, { flexDirection: 'row', alignItems: 'center', gap: 2 }]} activeOpacity={0.7}>
+              <Ionicons name="chevron-back" size={16} color="#FFD700" />
+              <Text style={styles.instaHeaderBackText}>Home</Text>
             </TouchableOpacity>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Text style={styles.instaHeaderTitle}>Profile</Text>
@@ -3705,7 +3774,7 @@ function NativeApp() {
                 activeOpacity={0.8}
                 accessibilityLabel="Settings"
               >
-                <Text style={styles.profileHeaderSettingsIcon}>⚙️</Text>
+                <Ionicons name="settings-outline" size={17} color="#FFD700" />
               </TouchableOpacity>
             </View>
             <View style={{ width: 60 }} />
@@ -3748,12 +3817,13 @@ function NativeApp() {
                     />
                     <View style={{ flexDirection: 'row', gap: 8 }}>
                       <TouchableOpacity
-                        style={styles.profileNameSaveBtn}
+                        style={[styles.profileNameSaveBtn, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}
                         onPress={handleSaveProfileName}
                         disabled={savingProfileName}
                       >
+                        {!savingProfileName && <Ionicons name="checkmark" size={12} color="#FFD700" />}
                         <Text style={styles.profileNameSaveBtnText}>
-                          {savingProfileName ? 'Saving...' : '✓ Save'}
+                          {savingProfileName ? 'Saving...' : 'Save'}
                         </Text>
                       </TouchableOpacity>
                       <TouchableOpacity
@@ -3774,9 +3844,10 @@ function NativeApp() {
                         setEditProfileNameInput(currentUser?.name || regName || '');
                         setIsEditingProfileName(true);
                       }}
-                      style={styles.profileEditNameChip}
+                      style={[styles.profileEditNameChip, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}
                     >
-                      <Text style={styles.profileEditNameChipText}>✎ Edit</Text>
+                      <Ionicons name="create-outline" size={11} color="#001F3F" />
+                      <Text style={styles.profileEditNameChipText}>Edit</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -3820,9 +3891,12 @@ function NativeApp() {
               </View>
               <View style={styles.profileStatCard}>
                 <Text style={styles.profileStatLabel}>Status</Text>
-                <Text style={styles.profileStatVal}>
-                  {currentUser?.authProvider === 'google' || currentUser?.email ? '✓ Google Verified' : '✓ Verified Account'}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                  <Ionicons name="shield-checkmark-outline" size={13} color="#059669" />
+                  <Text style={[styles.profileStatVal, { marginTop: 0 }]}>
+                    {currentUser?.authProvider === 'google' || currentUser?.email ? 'Google Verified' : 'Verified Account'}
+                  </Text>
+                </View>
               </View>
               <View style={styles.profileStatCard}>
                 <Text style={styles.profileStatLabel}>Location</Text>
@@ -3840,16 +3914,18 @@ function NativeApp() {
                 style={[styles.profileActionBtn, { flex: 1 }]}
                 onPress={handlePickFromGallery}
               >
+                <Ionicons name="images-outline" size={15} color="#ffffff" />
                 <Text style={styles.profileActionBtnText}>
-                  🖼️ Gallery & Crop
+                  Gallery & Crop
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.profileActionBtn, { flex: 1 }]}
                 onPress={handleTakePhoto}
               >
+                <Ionicons name="camera-outline" size={15} color="#ffffff" />
                 <Text style={styles.profileActionBtnText}>
-                  📷 Camera & Crop
+                  Camera & Crop
                 </Text>
               </TouchableOpacity>
             </View>
@@ -3859,8 +3935,9 @@ function NativeApp() {
                 style={[styles.profileActionBtn, { backgroundColor: '#FFF8E7', borderWidth: 1, borderColor: '#FFA500', marginBottom: 8 }]}
                 onPress={() => openCropModalWithUri((regPhoto || currentUser?.profilePhoto || currentUser?.avatar)!)}
               >
+                <Ionicons name="crop-outline" size={15} color="#001F3F" />
                 <Text style={[styles.profileActionBtnText, { color: '#001F3F' }]}>
-                  ✂️ Adjust Zoom & Circular Frame
+                  Adjust Zoom & Circular Frame
                 </Text>
               </TouchableOpacity>
             )}
@@ -3869,10 +3946,15 @@ function NativeApp() {
               style={[styles.profileActionBtn, { marginBottom: 10 }]}
               onPress={openEditOrRegisterScreen}
             >
+              <Ionicons
+                name={hasActiveWorkerProfile ? 'create-outline' : 'add-circle-outline'}
+                size={15}
+                color="#ffffff"
+              />
               <Text style={styles.profileActionBtnText}>
                 {hasActiveWorkerProfile
-                  ? '✎ Edit Artisan Profile & Work Photos'
-                  : '➕ Register as Worker / Artisan'}
+                  ? 'Edit Artisan Profile & Work Photos'
+                  : 'Register as Worker / Artisan'}
               </Text>
             </TouchableOpacity>
 
@@ -3880,9 +3962,12 @@ function NativeApp() {
             {hasActiveWorkerProfile && activeWorkerProfile && (
               <View style={styles.profilePortfolioCard}>
                 <View style={styles.profilePortfolioHeader}>
-                  <Text style={styles.profilePortfolioTitle}>
-                    🖼️ Work Photos / Portfolio ({(activeWorkerProfile.workPhotos || []).length}/6)
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Ionicons name="images-outline" size={15} color="#001F3F" />
+                    <Text style={styles.profilePortfolioTitle}>
+                      Work Photos / Portfolio ({(activeWorkerProfile.workPhotos || []).length}/6)
+                    </Text>
+                  </View>
                   {savingWorkPhoto && (
                     <Text style={styles.profilePortfolioSaving}>Optimizing...</Text>
                   )}
@@ -3894,14 +3979,16 @@ function NativeApp() {
                     disabled={savingWorkPhoto}
                     onPress={() => handlePickWorkPhoto('gallery', 'profile', activeWorkerProfile)}
                   >
-                    <Text style={styles.pickerBtnText}>🖼️ + Gallery</Text>
+                    <Ionicons name="images-outline" size={15} color="#001F3F" />
+                    <Text style={styles.pickerBtnText}>Gallery</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.pickerBtn}
                     disabled={savingWorkPhoto}
                     onPress={() => handlePickWorkPhoto('camera', 'profile', activeWorkerProfile)}
                   >
-                    <Text style={styles.pickerBtnText}>📷 + Camera</Text>
+                    <Ionicons name="camera-outline" size={15} color="#001F3F" />
+                    <Text style={styles.pickerBtnText}>Camera</Text>
                   </TouchableOpacity>
                 </View>
 
@@ -3940,7 +4027,7 @@ function NativeApp() {
                           onPress={() => handleRemoveWorkPhoto(idx, 'profile', activeWorkerProfile)}
                           accessibilityLabel="Delete work photo"
                         >
-                          <Text style={styles.workPhotoDeleteText}>✕</Text>
+                          <Ionicons name="close" size={12} color="#ffffff" />
                         </TouchableOpacity>
                       </View>
                     ))}
@@ -3967,8 +4054,9 @@ function NativeApp() {
         <View style={styles.tabScreenWrapper}>
           {/* Navigation Header without Done Button */}
           <View style={styles.instaHeaderBar}>
-            <TouchableOpacity onPress={() => setActiveTab('home')} style={styles.instaHeaderLeftBtn} activeOpacity={0.7}>
-              <Text style={styles.instaHeaderBackText}>‹ Home</Text>
+            <TouchableOpacity onPress={() => setActiveTab('home')} style={[styles.instaHeaderLeftBtn, { flexDirection: 'row', alignItems: 'center', gap: 2 }]} activeOpacity={0.7}>
+              <Ionicons name="chevron-back" size={16} color="#FFD700" />
+              <Text style={styles.instaHeaderBackText}>Home</Text>
             </TouchableOpacity>
             <Text style={styles.instaHeaderTitle}>Settings</Text>
             <View style={{ width: 60 }} />
@@ -4027,13 +4115,20 @@ function NativeApp() {
                 }}
                 style={styles.collapsibleCallToggleBtn}
               >
-                <Text style={styles.collapsibleCallToggleText}>
-                  📞 Call History ({unifiedCallHistory.allLogs.length})
-                  {unifiedCallHistory.incomingLogs.length > 0
-                    ? ` • ${unifiedCallHistory.incomingLogs.length} Incoming`
-                    : ''}{' '}
-                  - {isSettingsCallHistoryExpanded ? 'Hide ▲' : 'View ▼'}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Ionicons name="call-outline" size={15} color="#FFD700" />
+                  <Text style={styles.collapsibleCallToggleText}>
+                    Call History ({unifiedCallHistory.allLogs.length})
+                    {unifiedCallHistory.incomingLogs.length > 0
+                      ? ` • ${unifiedCallHistory.incomingLogs.length} Incoming`
+                      : ''}
+                  </Text>
+                </View>
+                <Ionicons
+                  name={isSettingsCallHistoryExpanded ? 'chevron-up' : 'chevron-down'}
+                  size={16}
+                  color="#FFD700"
+                />
               </TouchableOpacity>
 
               {isSettingsCallHistoryExpanded && (
@@ -4041,10 +4136,11 @@ function NativeApp() {
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <TouchableOpacity
                       onPress={() => syncSharedCallLogs()}
-                      style={{ paddingVertical: 2, paddingHorizontal: 6 }}
+                      style={{ paddingVertical: 2, paddingHorizontal: 6, flexDirection: 'row', alignItems: 'center', gap: 4 }}
                     >
+                      <Ionicons name="refresh-outline" size={13} color="#001F3F" />
                       <Text style={{ fontSize: 11, color: '#001F3F', fontWeight: 'bold' }}>
-                        {refreshingSharedLogs ? '⟳ Syncing...' : '⟳ Sync History'}
+                        {refreshingSharedLogs ? 'Syncing...' : 'Sync History'}
                       </Text>
                     </TouchableOpacity>
                     {unifiedCallHistory.allLogs.length > 0 && (
@@ -4104,7 +4200,7 @@ function NativeApp() {
 
                   {displayedNativeCallHistory.length === 0 ? (
                     <View style={{ paddingVertical: 14, alignItems: 'center', backgroundColor: '#f9fafb', borderRadius: 12 }}>
-                      <Text style={{ fontSize: 18, marginBottom: 4 }}>📞</Text>
+                      <Ionicons name="call-outline" size={22} color="#6b7280" style={{ marginBottom: 4 }} />
                       <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#374151' }}>No Call History Yet</Text>
                       <Text style={{ fontSize: 11, color: '#9ca3af', textAlign: 'center', marginTop: 2, paddingHorizontal: 12 }}>
                         {hasActiveWorkerProfile
@@ -4168,9 +4264,11 @@ function NativeApp() {
                             >
                               {!isIncoming && log.workerPhoto ? (
                                 <Image source={{ uri: log.workerPhoto }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                              ) : isIncoming ? (
+                                <Ionicons name="arrow-down-outline" size={16} color="#FFD700" />
                               ) : (
                                 <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#FFD700' }}>
-                                  {isIncoming ? '📥' : initials}
+                                  {initials}
                                 </Text>
                               )}
                             </View>
@@ -4183,8 +4281,11 @@ function NativeApp() {
                                 <View
                                   style={{
                                     paddingHorizontal: 6,
-                                    paddingVertical: 1,
+                                    paddingVertical: 2,
                                     borderRadius: 4,
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    gap: 3,
                                     backgroundColor: isIncoming
                                       ? '#fef3c7'
                                       : log.type === 'whatsapp'
@@ -4192,6 +4293,23 @@ function NativeApp() {
                                         : '#dbeafe'
                                   }}
                                 >
+                                  <Ionicons
+                                    name={
+                                      isIncoming
+                                        ? 'arrow-down-circle-outline'
+                                        : log.type === 'whatsapp'
+                                          ? 'logo-whatsapp'
+                                          : 'arrow-up-circle-outline'
+                                    }
+                                    size={10}
+                                    color={
+                                      isIncoming
+                                        ? '#92400e'
+                                        : log.type === 'whatsapp'
+                                          ? '#166534'
+                                          : '#1e40af'
+                                    }
+                                  />
                                   <Text
                                     style={{
                                       fontSize: 9,
@@ -4205,22 +4323,32 @@ function NativeApp() {
                                   >
                                     {isIncoming
                                       ? log.type === 'whatsapp'
-                                        ? '📥 Incoming Inquiry'
-                                        : '📥 Incoming Call'
+                                        ? 'Incoming Inquiry'
+                                        : 'Incoming Call'
                                       : log.type === 'whatsapp'
-                                        ? '💬 WhatsApp'
-                                        : '📤 Outgoing Call'}
+                                        ? 'WhatsApp'
+                                        : 'Outgoing Call'}
                                   </Text>
                                 </View>
                               </View>
                               <Text style={{ fontSize: 11, color: '#b45309', marginTop: 1 }} numberOfLines={1}>
                                 {displayPhoneLine}
                               </Text>
-                              <Text style={{ fontSize: 10, color: '#6b7280', marginTop: 2 }} numberOfLines={1}>
-                                {new Date(log.createdAt || log.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })} at{' '}
-                                {new Date(log.createdAt || log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                {locLabel ? ` • 📍 ${locLabel}` : ''}
-                              </Text>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                                <Text style={{ fontSize: 10, color: '#6b7280' }} numberOfLines={1}>
+                                  {new Date(log.createdAt || log.timestamp).toLocaleDateString([], { month: 'short', day: 'numeric' })} at{' '}
+                                  {new Date(log.createdAt || log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                </Text>
+                                {locLabel ? (
+                                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 1 }}>
+                                    <Text style={{ fontSize: 10, color: '#6b7280' }}>•</Text>
+                                    <Ionicons name="location-outline" size={10} color="#6b7280" />
+                                    <Text style={{ fontSize: 10, color: '#6b7280', flexShrink: 1 }} numberOfLines={1}>
+                                      {locLabel}
+                                    </Text>
+                                  </View>
+                                ) : null}
+                              </View>
                             </View>
 
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -4256,11 +4384,13 @@ function NativeApp() {
                                   backgroundColor: '#fee2e2',
                                   paddingVertical: 6,
                                   paddingHorizontal: 8,
-                                  borderRadius: 8
+                                  borderRadius: 8,
+                                  alignItems: 'center',
+                                  justifyContent: 'center'
                                 }}
                                 accessibilityLabel="Delete call log"
                               >
-                                <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#b91c1c' }}>✕</Text>
+                                <Ionicons name="close" size={12} color="#b91c1c" />
                               </TouchableOpacity>
                             </View>
                           </View>
@@ -4278,9 +4408,12 @@ function NativeApp() {
                 <Text style={[styles.settingsSectionTitle, { marginBottom: 0 }]}>
                   ALERTS &amp; NOTIFICATIONS
                 </Text>
-                <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#15803d' }}>
-                  ● LIVE
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#15803d' }} />
+                  <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#15803d' }}>
+                    LIVE
+                  </Text>
+                </View>
               </View>
 
               <View style={styles.settingsRow}>
@@ -4293,7 +4426,10 @@ function NativeApp() {
                   </Text>
                 </View>
                 {nativePushPermStatus === 'granted' ? (
-                  <Text style={styles.settingsToggleOn}>ENABLED ✓</Text>
+                  <View style={styles.settingsToggleOnBadge}>
+                    <Ionicons name="checkmark-circle" size={12} color="#059669" />
+                    <Text style={styles.settingsToggleOnText}>ENABLED</Text>
+                  </View>
                 ) : (
                   <TouchableOpacity
                     style={styles.settingsActionBtnSmall}
@@ -4324,7 +4460,10 @@ function NativeApp() {
                     Prompts artisan device with sound, vibration &amp; caller identity
                   </Text>
                 </View>
-                <Text style={styles.settingsToggleOn}>ACTIVE ✓</Text>
+                <View style={styles.settingsToggleOnBadge}>
+                  <Ionicons name="checkmark-circle" size={12} color="#059669" />
+                  <Text style={styles.settingsToggleOnText}>ACTIVE</Text>
+                </View>
               </View>
             </View>
 
@@ -4337,11 +4476,12 @@ function NativeApp() {
                   <Text style={styles.settingsRowSub}>{userLocationName} ({regPincode || '799001'})</Text>
                 </View>
                 <TouchableOpacity
-                  style={styles.settingsActionBtnSmall}
+                  style={[styles.settingsActionBtnSmall, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}
                   onPress={() => setIsLocationModalOpen(true)}
                 >
+                  <Ionicons name="location-outline" size={13} color="#001F3F" />
                   <Text style={styles.settingsActionBtnSmallText}>
-                    {gpsLoading ? 'Locating...' : '📍 Change / GPS'}
+                    {gpsLoading ? 'Locating...' : 'Change / GPS'}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -4351,7 +4491,10 @@ function NativeApp() {
                   <Text style={styles.settingsRowLabel}>Auto-Share GPS on Inquiries</Text>
                   <Text style={styles.settingsRowSub}>Generates Google Maps pin so artisans navigate directly</Text>
                 </View>
-                <Text style={styles.settingsToggleOn}>AUTO ON ✓</Text>
+                <View style={styles.settingsToggleOnBadge}>
+                  <Ionicons name="checkmark-circle" size={12} color="#059669" />
+                  <Text style={styles.settingsToggleOnText}>AUTO ON</Text>
+                </View>
               </View>
             </View>
 
@@ -4417,25 +4560,28 @@ function NativeApp() {
                 onPress={async () => {
                   try {
                     await AsyncStorage.removeItem(STORAGE_KEY);
-                    Alert.alert('Cache Cleared', '✓ Offline directory cache cleared. Refreshed with latest Cloud Firestore data.');
+                    Alert.alert('Cache Cleared', 'Offline directory cache cleared. Refreshed with latest Cloud Firestore data.');
                   } catch {}
                 }}
               >
-                <Text style={styles.settingsMenuBtnText}>🔄 Refresh Directory & Clear Cache</Text>
+                <Ionicons name="refresh-outline" size={15} color="#0f172a" />
+                <Text style={styles.settingsMenuBtnText}>Refresh Directory & Clear Cache</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.settingsLogoutBtn}
                 onPress={handleLogout}
               >
-                <Text style={styles.settingsLogoutBtnText}>🚪 Switch Account / Sign Out</Text>
+                <Ionicons name="log-out-outline" size={15} color="#dc2626" />
+                <Text style={styles.settingsLogoutBtnText}>Switch Account / Sign Out</Text>
               </TouchableOpacity>
               {currentUser && (
                 <TouchableOpacity
                   style={[styles.settingsLogoutBtn, { marginTop: 10, backgroundColor: '#FEF2F2', borderColor: '#DC2626' }]}
                   onPress={handleDeleteCurrentAccount}
                 >
+                  <Ionicons name="trash-outline" size={15} color="#B91C1C" />
                   <Text style={[styles.settingsLogoutBtnText, { color: '#B91C1C' }]}>
-                    🗑️ Delete My Account &amp; Data
+                    Delete My Account &amp; Data
                   </Text>
                 </TouchableOpacity>
               )}
@@ -4446,9 +4592,6 @@ function NativeApp() {
               <Text style={styles.settingsAppInfoTitle}>Quick Karya v3.2.0 (Build 2026.11)</Text>
               <Text style={styles.settingsAppInfoSub}>
                 Direct Artisan Call Directory • Zero Middlemen • 100% Free
-              </Text>
-              <Text style={styles.settingsAppInfoSub}>
-                Connected to Cloud Firestore (Real-time Synced)
               </Text>
             </View>
           </ScrollView>
@@ -4625,8 +4768,14 @@ function NativeApp() {
               </Text>
               {authStep === 'google_sign_in' && (
                 <View style={styles.authTrustBadgeRow}>
-                  <Text style={styles.authTrustBadge}>⚡ 100% Free Contact</Text>
-                  <Text style={styles.authTrustBadge}>🔒 No Middlemen</Text>
+                  <View style={styles.authTrustBadge}>
+                    <Ionicons name="flash-outline" size={12} color="#FFD700" />
+                    <Text style={styles.authTrustBadgeText}>100% Free Contact</Text>
+                  </View>
+                  <View style={styles.authTrustBadge}>
+                    <Ionicons name="lock-closed-outline" size={12} color="#FFD700" />
+                    <Text style={styles.authTrustBadgeText}>No Middlemen</Text>
+                  </View>
                 </View>
               )}
             </View>
@@ -4643,7 +4792,8 @@ function NativeApp() {
 
                 {authError && (
                   <View style={styles.authErrorBox}>
-                    <Text style={styles.authErrorText}>⚠️ {authError}</Text>
+                    <Ionicons name="alert-circle-outline" size={15} color="#b91c1c" />
+                    <Text style={[styles.authErrorText, { flex: 1 }]}>{authError}</Text>
                   </View>
                 )}
 
@@ -4655,7 +4805,7 @@ function NativeApp() {
                   activeOpacity={0.85}
                 >
                   <View style={styles.googleIconBadge}>
-                    <Text style={styles.googleIconText}>G</Text>
+                    <Ionicons name="logo-google" size={16} color="#001F3F" />
                   </View>
                   <Text style={styles.googleSignInBtnText}>
                     {authLoading ? 'Signing in with Google...' : 'Continue with Google'}
@@ -4679,26 +4829,26 @@ function NativeApp() {
                       }}
                       activeOpacity={0.8}
                     >
-                      <Text style={styles.emailToggleBtnIcon}>✉️</Text>
+                      <Ionicons name="mail-outline" size={17} color="#374151" />
                       <Text style={styles.emailToggleBtnText}>Sign in with Email & Password</Text>
                     </TouchableOpacity>
 
                     {/* Benefits / Instant Access Notice */}
                     <View style={styles.googlePerksBox}>
                       <View style={styles.googlePerkRow}>
-                        <Text style={styles.googlePerkCheck}>✓</Text>
+                        <Ionicons name="checkmark-circle-outline" size={14} color="#10b981" style={{ marginTop: 1 }} />
                         <Text style={styles.googlePerkText}>
                           Zero Password with Google & 100% Free Contact
                         </Text>
                       </View>
                       <View style={styles.googlePerkRow}>
-                        <Text style={styles.googlePerkCheck}>✓</Text>
+                        <Ionicons name="checkmark-circle-outline" size={14} color="#10b981" style={{ marginTop: 1 }} />
                         <Text style={styles.googlePerkText}>
                           Auto-fills your Full Name & Profile Picture
                         </Text>
                       </View>
                       <View style={styles.googlePerkRow}>
-                        <Text style={styles.googlePerkCheck}>✓</Text>
+                        <Ionicons name="checkmark-circle-outline" size={14} color="#10b981" style={{ marginTop: 1 }} />
                         <Text style={styles.googlePerkText}>
                           Mobile number is only needed if you register as a worker
                         </Text>
@@ -4776,8 +4926,13 @@ function NativeApp() {
                           style={styles.passwordEyeBtn}
                           onPress={() => setAuthShowPassword(!authShowPassword)}
                           activeOpacity={0.7}
+                          accessibilityLabel={authShowPassword ? 'Hide password' : 'Show password'}
                         >
-                          <Text style={styles.passwordEyeText}>{authShowPassword ? '👁️' : '🙈'}</Text>
+                          <Ionicons
+                            name={authShowPassword ? 'eye-off-outline' : 'eye-outline'}
+                            size={17}
+                            color="#4b5563"
+                          />
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -4798,13 +4953,14 @@ function NativeApp() {
                     </TouchableOpacity>
 
                     <TouchableOpacity
-                      style={styles.emailCancelBtn}
+                      style={[styles.emailCancelBtn, { flexDirection: 'row', justifyContent: 'center', gap: 5 }]}
                       onPress={() => {
                         setAuthShowEmailForm(false);
                         setAuthError(null);
                       }}
                     >
-                      <Text style={styles.emailCancelBtnText}>← Back to Google Sign-In</Text>
+                      <Ionicons name="arrow-back" size={14} color="#6b7280" />
+                      <Text style={styles.emailCancelBtnText}>Back to Google Sign-In</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -4824,11 +4980,12 @@ function NativeApp() {
                       />
                     </View>
                   )}
-                  <View style={[styles.authVerifiedPill, { alignSelf: 'center' }]}>
+                  <View style={[styles.authVerifiedPill, { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 5 }]}>
+                    <Ionicons name="shield-checkmark-outline" size={14} color="#001F3F" />
                     <Text style={styles.authVerifiedPillText}>
                       {pendingVerifiedUser?.authProvider === 'email'
-                        ? '✓ Email Account Verified'
-                        : '✓ Google Account Linked'}
+                        ? 'Email Account Verified'
+                        : 'Google Account Linked'}
                     </Text>
                   </View>
                   <Text style={[styles.authCardTitle, { textAlign: 'center', fontSize: 18 }]}>
@@ -4855,14 +5012,19 @@ function NativeApp() {
                       selectedAuthRole === 'customer' && styles.authRoleIconBoxActive
                     ]}
                   >
-                    <Text style={styles.authRoleIconText}>🔍</Text>
+                    <Ionicons
+                      name="search-outline"
+                      size={20}
+                      color={selectedAuthRole === 'customer' ? '#FFD700' : '#001F3F'}
+                    />
                   </View>
                   <View style={styles.authRoleInfo}>
                     <View style={styles.authRoleTitleRow}>
                       <Text style={styles.authRoleTitle}>I am a Customer</Text>
                       {selectedAuthRole === 'customer' && (
-                        <View style={styles.authRoleSelectedBadge}>
-                          <Text style={styles.authRoleSelectedBadgeText}>✓ Selected</Text>
+                        <View style={[styles.authRoleSelectedBadge, { flexDirection: 'row', alignItems: 'center', gap: 3 }]}>
+                          <Ionicons name="checkmark-circle" size={11} color="#001F3F" />
+                          <Text style={styles.authRoleSelectedBadgeText}>Selected</Text>
                         </View>
                       )}
                     </View>
@@ -4887,14 +5049,19 @@ function NativeApp() {
                       selectedAuthRole === 'worker' && styles.authRoleIconBoxActive
                     ]}
                   >
-                    <Text style={styles.authRoleIconText}>🛠️</Text>
+                    <Ionicons
+                      name="construct-outline"
+                      size={20}
+                      color={selectedAuthRole === 'worker' ? '#FFD700' : '#001F3F'}
+                    />
                   </View>
                   <View style={styles.authRoleInfo}>
                     <View style={styles.authRoleTitleRow}>
                       <Text style={styles.authRoleTitle}>I am an Artisan / Worker</Text>
                       {selectedAuthRole === 'worker' && (
-                        <View style={styles.authRoleSelectedBadge}>
-                          <Text style={styles.authRoleSelectedBadgeText}>✓ Selected</Text>
+                        <View style={[styles.authRoleSelectedBadge, { flexDirection: 'row', alignItems: 'center', gap: 3 }]}>
+                          <Ionicons name="checkmark-circle" size={11} color="#001F3F" />
+                          <Text style={styles.authRoleSelectedBadgeText}>Selected</Text>
                         </View>
                       )}
                     </View>
@@ -4912,8 +5079,9 @@ function NativeApp() {
                   onPress={() => handleConfirmRole(selectedAuthRole)}
                 >
                   <Text style={styles.authRoleContinueBtnText}>
-                    {roleConfirmLoading ? 'Configuring Profile...' : 'OK, Continue →'}
+                    {roleConfirmLoading ? 'Configuring Profile...' : 'OK, Continue'}
                   </Text>
+                  {!roleConfirmLoading && <Ionicons name="arrow-forward" size={15} color="#FFD700" />}
                 </TouchableOpacity>
               </View>
             )}
@@ -4938,8 +5106,9 @@ function NativeApp() {
                 <TouchableOpacity
                   style={styles.detailCloseBtn}
                   onPress={() => setDetailWorker(null)}
+                  accessibilityLabel="Close profile"
                 >
-                  <Text style={styles.detailCloseBtnText}>✕</Text>
+                  <Ionicons name="close" size={18} color="#ffffff" />
                 </TouchableOpacity>
                 <Text style={styles.detailHeaderBadge}>Artisan Profile</Text>
                 <View style={{ width: 32 }} />
@@ -5007,9 +5176,12 @@ function NativeApp() {
                 <View style={styles.detailStatsGrid}>
                   <View style={styles.detailStatBox}>
                     <Text style={styles.detailStatLabel}>Rating</Text>
-                    <Text style={styles.detailStatValue}>
-                      ⭐ {(detailWorker.rating || 5.0).toFixed(1)}
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                      <Ionicons name="star" size={12} color="#F59E0B" />
+                      <Text style={styles.detailStatValue}>
+                        {(detailWorker.rating || 5.0).toFixed(1)}
+                      </Text>
+                    </View>
                   </View>
                   <View style={styles.detailStatBox}>
                     <Text style={styles.detailStatLabel}>Experience</Text>
@@ -5019,9 +5191,14 @@ function NativeApp() {
                   </View>
                   <View style={styles.detailStatBox}>
                     <Text style={styles.detailStatLabel}>Status</Text>
-                    <Text style={styles.detailStatValue}>
-                      {(detailWorker.isVerified ?? detailWorker.verified) ? '✓ Verified' : 'Community'}
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                      {(detailWorker.isVerified ?? detailWorker.verified) && (
+                        <Ionicons name="shield-checkmark-outline" size={12} color="#10b981" />
+                      )}
+                      <Text style={styles.detailStatValue}>
+                        {(detailWorker.isVerified ?? detailWorker.verified) ? 'Verified' : 'Community'}
+                      </Text>
+                    </View>
                   </View>
                   <View style={styles.detailStatBox}>
                     <Text style={styles.detailStatLabel}>Total Reviews</Text>
@@ -5036,14 +5213,20 @@ function NativeApp() {
               <View style={styles.detailCard}>
                 <Text style={styles.detailCardTitle}>Location & Fair Rates</Text>
                 <View style={styles.detailLocationBox}>
-                  <Text style={styles.detailLocationText}>
-                    📍 {detailWorker.city}, {detailWorker.state || 'India'}
-                    {detailWorker.pincode ? ` (${detailWorker.pincode})` : ''}
-                  </Text>
-                  {detailWorker.distanceKm !== undefined && (
-                    <Text style={styles.detailDistanceText}>
-                      ⚡ {detailWorker.distanceKm} km from current GPS location
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                    <Ionicons name="location-outline" size={13} color="#94a3b8" />
+                    <Text style={[styles.detailLocationText, { flexShrink: 1 }]}>
+                      {detailWorker.city}, {detailWorker.state || 'India'}
+                      {detailWorker.pincode ? ` (${detailWorker.pincode})` : ''}
                     </Text>
+                  </View>
+                  {detailWorker.distanceKm !== undefined && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 }}>
+                      <Ionicons name="navigate-outline" size={12} color="#FFA500" />
+                      <Text style={[styles.detailDistanceText, { marginTop: 0 }]}>
+                        {detailWorker.distanceKm} km from current GPS location
+                      </Text>
+                    </View>
                   )}
                 </View>
                 <View style={styles.detailRatesRow}>
@@ -5097,8 +5280,9 @@ function NativeApp() {
                   </View>
                 ) : (
                   <View style={styles.detailEmptyReviews}>
+                    <Ionicons name="images-outline" size={18} color="#94a3b8" style={{ marginBottom: 4 }} />
                     <Text style={styles.detailEmptyReviewsText}>
-                      📷 No work photos uploaded yet by this artisan.
+                      No work photos uploaded yet by this artisan.
                     </Text>
                   </View>
                 )}
@@ -5107,19 +5291,23 @@ function NativeApp() {
               {/* Customer Written Reviews & Star Ratings */}
               <View style={styles.detailCard}>
                 <View style={styles.detailReviewsHeader}>
-                  <View>
+                  <View style={{ flex: 1, paddingRight: 8 }}>
                     <Text style={styles.detailCardTitle}>
                       Customer Ratings & Reviews
                     </Text>
-                    <Text style={styles.detailReviewsSubtitle}>
-                      ⭐ {(detailWorker.rating || 5.0).toFixed(1)} average from {detailWorker.reviewCount || 0} reviews
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 1 }}>
+                      <Ionicons name="star" size={11} color="#F59E0B" />
+                      <Text style={[styles.detailReviewsSubtitle, { marginTop: 0 }]}>
+                        {(detailWorker.rating || 5.0).toFixed(1)} average from {detailWorker.reviewCount || 0} reviews
+                      </Text>
+                    </View>
                   </View>
                   <TouchableOpacity
                     style={styles.detailRateSmallBtn}
                     onPress={() => handleOpenRating(detailWorker)}
                   >
-                    <Text style={styles.detailRateSmallBtnText}>Rate Artisan ⭐</Text>
+                    <Text style={styles.detailRateSmallBtnText}>Rate Artisan</Text>
+                    <Ionicons name="star" size={11} color="#FFD700" />
                   </TouchableOpacity>
                 </View>
 
@@ -5133,11 +5321,13 @@ function NativeApp() {
                       No written customer reviews yet for this artisan.
                     </Text>
                     <TouchableOpacity
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
                       onPress={() => handleOpenRating(detailWorker)}
                     >
                       <Text style={styles.detailEmptyReviewsLink}>
-                        Be the first customer to leave a review →
+                        Be the first customer to leave a review
                       </Text>
+                      <Ionicons name="arrow-forward" size={12} color="#FFA500" />
                     </TouchableOpacity>
                   </View>
                 ) : (
@@ -5148,9 +5338,17 @@ function NativeApp() {
                           <Text style={styles.detailReviewName}>
                             {rev.customerName}
                           </Text>
-                          <Text style={styles.detailReviewStars}>
-                            {'⭐'.repeat(rev.rating)}
-                          </Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <View key={star}>
+                                <Ionicons
+                                  name={star <= rev.rating ? 'star' : 'star-outline'}
+                                  size={11}
+                                  color={star <= rev.rating ? '#F59E0B' : '#475569'}
+                                />
+                              </View>
+                            ))}
+                          </View>
                         </View>
                         {rev.comment ? (
                           <Text style={styles.detailReviewComment}>
@@ -5173,13 +5371,14 @@ function NativeApp() {
                 style={styles.detailBottomRateBtn}
                 onPress={() => handleShareGpsWithWorker(detailWorker)}
               >
-                <Text style={styles.detailBottomRateBtnText}>📍 Share GPS Pin</Text>
+                <Ionicons name="location-outline" size={15} color="#FFD700" />
+                <Text style={styles.detailBottomRateBtnText}>Share GPS Pin</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.detailBottomCallBtn}
                 onPress={() => openCallDispatchModal(activeDetailWorker || detailWorker)}
               >
-                <Text style={styles.detailBottomCallBtnIcon}>📞</Text>
+                <Ionicons name="call-outline" size={15} color="#001F3F" />
                 <Text style={styles.detailBottomCallBtnText}>Call Worker</Text>
               </TouchableOpacity>
             </View>
@@ -5200,7 +5399,8 @@ function NativeApp() {
             onPress={() => setLightboxPhotoUri(null)}
             activeOpacity={0.85}
           >
-            <Text style={styles.lightboxCloseText}>✕ Close</Text>
+            <Ionicons name="close" size={15} color="#001F3F" />
+            <Text style={styles.lightboxCloseText}>Close</Text>
           </TouchableOpacity>
           {lightboxPhotoUri ? (
             <Image
@@ -5222,27 +5422,31 @@ function NativeApp() {
         <View style={styles.ratingModalOverlay}>
           <View style={styles.ratingModalCard}>
             <View style={styles.ratingModalHeader}>
-              <View>
-                <Text style={styles.ratingModalTitle}>Rate Artisan ⭐</Text>
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Ionicons name="star" size={16} color="#F59E0B" />
+                  <Text style={styles.ratingModalTitle}>Rate Artisan</Text>
+                </View>
                 <Text style={styles.ratingModalSubtitle}>
                   {ratingWorker?.name} • {ratingWorker?.category}
                 </Text>
               </View>
-              <TouchableOpacity onPress={() => setRatingWorker(null)}>
-                <Text style={styles.ratingModalCloseText}>✕</Text>
+              <TouchableOpacity onPress={() => setRatingWorker(null)} style={{ padding: 4 }} accessibilityLabel="Close rating modal">
+                <Ionicons name="close" size={18} color="#ffffff" />
               </TouchableOpacity>
             </View>
 
             <View style={styles.ratingModalBody}>
               {reviewError && (
                 <View style={styles.authErrorBox}>
-                  <Text style={styles.authErrorText}>⚠️ {reviewError}</Text>
+                  <Ionicons name="alert-circle-outline" size={15} color="#b91c1c" />
+                  <Text style={[styles.authErrorText, { flex: 1 }]}>{reviewError}</Text>
                 </View>
               )}
 
               {reviewSuccess ? (
                 <View style={styles.ratingSuccessBox}>
-                  <Text style={{ fontSize: 32 }}>🎉</Text>
+                  <Ionicons name="checkmark-circle-outline" size={34} color="#10b981" />
                   <Text style={styles.ratingSuccessTitle}>Rating Submitted!</Text>
                   <Text style={styles.ratingSuccessDesc}>
                     Your genuine star rating and review have been saved to Cloud Firestore in real-time.
@@ -5262,14 +5466,11 @@ function NativeApp() {
                           style={styles.ratingStarBtn}
                           onPress={() => setStarRating(star)}
                         >
-                          <Text
-                            style={[
-                              styles.ratingStarIcon,
-                              { opacity: star <= starRating ? 1 : 0.25 }
-                            ]}
-                          >
-                            ⭐
-                          </Text>
+                          <Ionicons
+                            name={star <= starRating ? 'star' : 'star-outline'}
+                            size={28}
+                            color={star <= starRating ? '#F59E0B' : '#64748b'}
+                          />
                         </TouchableOpacity>
                       ))}
                     </View>
@@ -5282,7 +5483,7 @@ function NativeApp() {
                         ? '3 Stars - Good'
                         : starRating === 4
                         ? '4 Stars - Very Good'
-                        : '5 Stars - Excellent! ⭐'}
+                        : '5 Stars - Excellent!'}
                     </Text>
                   </View>
 
@@ -5318,8 +5519,9 @@ function NativeApp() {
                       onPress={handleSubmitReview}
                       disabled={submittingReview}
                     >
+                      {!submittingReview && <Ionicons name="star" size={14} color="#001F3F" />}
                       <Text style={styles.ratingSubmitBtnText}>
-                        {submittingReview ? 'Submitting...' : 'Submit Rating ⭐'}
+                        {submittingReview ? 'Submitting...' : 'Submit Rating'}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -5403,27 +5605,34 @@ function NativeApp() {
                       {callingWorker.category}
                       {pricing.vehicleBadge ? ` • ${pricing.vehicleBadge}` : ''}
                     </Text>
-                    <Text style={styles.nativeDispatchLoc} numberOfLines={1}>
-                      📍 {callingWorker.city}{callingWorker.state ? `, ${callingWorker.state}` : ''} • {formatDistance(callingWorker.distanceKm)}
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 }}>
+                      <Ionicons name="location-outline" size={12} color="#cbd5e1" />
+                      <Text style={[styles.nativeDispatchLoc, { marginTop: 0, flexShrink: 1 }]} numberOfLines={1}>
+                        {callingWorker.city}{callingWorker.state ? `, ${callingWorker.state}` : ''} • {formatDistance(callingWorker.distanceKm)}
+                      </Text>
+                    </View>
                   </View>
                   <TouchableOpacity
                     style={styles.nativeDispatchCloseBtn}
                     onPress={() => setCallingWorker(null)}
+                    accessibilityLabel="Close dispatch modal"
                   >
-                    <Text style={styles.nativeDispatchCloseText}>✕</Text>
+                    <Ionicons name="close" size={17} color="#ffffff" />
                   </TouchableOpacity>
                 </View>
 
                 <View style={styles.nativeCallerIdStrip}>
-                  <Text style={styles.nativeCallerIdText}>🛡️ Caller ID: Quick Karya</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                    <Ionicons name="shield-checkmark-outline" size={13} color="#FFD700" />
+                    <Text style={styles.nativeCallerIdText}>Caller ID: Quick Karya</Text>
+                  </View>
                   <Text style={styles.nativeCallerIdSub}>Direct Free Contact</Text>
                 </View>
 
                 {activeCallAlert && (
                   <View style={[styles.inAppCallAlertBanner, { marginHorizontal: 14, marginTop: 10, borderRadius: 12, borderWidth: 1.5, borderColor: '#FFA500' }]}>
                     <View style={styles.inAppCallAlertIconBadge}>
-                      <Text style={styles.inAppCallAlertIcon}>{activeCallAlert.icon || '📞'}</Text>
+                      <Ionicons name={activeCallAlert.icon || 'call-outline'} size={18} color="#001F3F" />
                     </View>
                     <View style={styles.inAppCallAlertContent}>
                       <Text style={styles.inAppCallAlertTitle}>
@@ -5440,16 +5649,20 @@ function NativeApp() {
                   {/* Job Site / Pickup Address + Live GPS Pin */}
                   <View style={styles.nativeDispatchBox}>
                     <View style={styles.nativeDispatchBoxTop}>
-                      <Text style={styles.nativeDispatchBoxLabel}>
-                        {isDriver ? '📍 Pickup Location *' : '📍 Job Site Address / GPS Pin'}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flex: 1, marginRight: 6 }}>
+                        <Ionicons name="location-outline" size={13} color="#FFD700" />
+                        <Text style={[styles.nativeDispatchBoxLabel, { marginRight: 0 }]} numberOfLines={1}>
+                          {isDriver ? 'Pickup Location *' : 'Job Site Address / GPS Pin'}
+                        </Text>
+                      </View>
                       <TouchableOpacity
                         style={styles.nativeDetectGpsBtn}
                         onPress={handleCallModalDetectGps}
                         disabled={callLocatingGps}
                       >
+                        <Ionicons name="locate-outline" size={13} color="#001F3F" />
                         <Text style={styles.nativeDetectGpsBtnText}>
-                          {callLocatingGps ? 'Detecting...' : '🎯 Share My GPS Pin'}
+                          {callLocatingGps ? 'Detecting...' : 'Share My GPS Pin'}
                         </Text>
                       </TouchableOpacity>
                     </View>
@@ -5467,9 +5680,12 @@ function NativeApp() {
 
                     {isDriver && (
                       <View style={{ marginTop: 8 }}>
-                        <Text style={styles.nativeDispatchBoxLabel}>
-                          🎯 Drop Location {isDropMandatory ? '*' : '(Optional)'}
-                        </Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                          <Ionicons name="navigate-outline" size={13} color="#FFD700" />
+                          <Text style={styles.nativeDispatchBoxLabel}>
+                            Drop Location {isDropMandatory ? '*' : '(Optional)'}
+                          </Text>
+                        </View>
                         <TextInput
                           style={[styles.nativeDispatchInput, { marginTop: 4 }]}
                           value={callDropLocation}
@@ -5487,16 +5703,23 @@ function NativeApp() {
                       style={styles.nativeMapPinRow}
                       onPress={() => Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${pinCoords.lat.toFixed(5)},${pinCoords.lng.toFixed(5)}`).catch(() => {})}
                     >
-                      <Text style={styles.nativeMapPinCoord} numberOfLines={1}>
-                        📍 GPS: {pinCoords.lat.toFixed(4)}, {pinCoords.lng.toFixed(4)}
-                      </Text>
-                      <Text style={styles.nativeMapPinLink}>Open Map ↗</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1, marginRight: 8 }}>
+                        <Ionicons name="location-outline" size={13} color="#fde68a" />
+                        <Text style={[styles.nativeMapPinCoord, { marginRight: 0 }]} numberOfLines={1}>
+                          GPS: {pinCoords.lat.toFixed(4)}, {pinCoords.lng.toFixed(4)}
+                        </Text>
+                      </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                        <Text style={styles.nativeMapPinLink}>Open Map</Text>
+                        <Ionicons name="open-outline" size={12} color="#FFA500" />
+                      </View>
                     </TouchableOpacity>
                   </View>
 
                   {callValidationError && (
                     <View style={styles.authErrorBox}>
-                      <Text style={styles.authErrorText}>⚠️ {callValidationError}</Text>
+                      <Ionicons name="alert-circle-outline" size={15} color="#b91c1c" />
+                      <Text style={[styles.authErrorText, { flex: 1 }]}>{callValidationError}</Text>
                     </View>
                   )}
 
@@ -5506,7 +5729,10 @@ function NativeApp() {
                       {isDriver ? 'DRIVER DIRECT PHONE' : 'ARTISAN DIRECT CONTACT'}
                     </Text>
                     <Text style={styles.nativePhoneValue}>{callingWorker.phone}</Text>
-                    <Text style={styles.nativePhoneAvail}>● Available for immediate dispatch</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 3 }}>
+                      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#34d399' }} />
+                      <Text style={[styles.nativePhoneAvail, { marginTop: 0 }]}>Available for immediate dispatch</Text>
+                    </View>
                   </View>
 
                   {/* Primary Call Now Action */}
@@ -5515,8 +5741,9 @@ function NativeApp() {
                     onPress={handleDispatchCall}
                     activeOpacity={0.85}
                   >
+                    <Ionicons name="call-outline" size={17} color="#001F3F" />
                     <Text style={styles.nativePrimaryCallBtnText}>
-                      📞 {isDriver ? 'Call Driver Now' : `Call ${callingWorker.name.split(' ')[0]} Now`}
+                      {isDriver ? 'Call Driver Now' : `Call ${callingWorker.name.split(' ')[0]} Now`}
                     </Text>
                   </TouchableOpacity>
 
@@ -5526,13 +5753,15 @@ function NativeApp() {
                       style={styles.nativeWhatsappBtn}
                       onPress={handleDispatchWhatsApp}
                     >
-                      <Text style={styles.nativeWhatsappBtnText}>💬 WhatsApp GPS</Text>
+                      <Ionicons name="logo-whatsapp" size={15} color="#6ee7b7" />
+                      <Text style={styles.nativeWhatsappBtnText}>WhatsApp GPS</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={styles.nativeShareDetailsBtn}
                       onPress={handleDispatchShareSummary}
                     >
-                      <Text style={styles.nativeShareDetailsBtnText}>📋 Share Details</Text>
+                      <Ionicons name="share-social-outline" size={15} color="#e2e8f0" />
+                      <Text style={styles.nativeShareDetailsBtnText}>Share Details</Text>
                     </TouchableOpacity>
                   </View>
                 </ScrollView>
@@ -5552,8 +5781,11 @@ function NativeApp() {
         <View style={styles.nativeModalBackdrop}>
           <View style={styles.nativeLocationCard}>
             <View style={styles.nativeLocationHeader}>
-              <View>
-                <Text style={styles.nativeLocationTitle}>📍 Select Your Location</Text>
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Ionicons name="location-outline" size={17} color="#FFA500" />
+                  <Text style={styles.nativeLocationTitle}>Select Your Location</Text>
+                </View>
                 <Text style={styles.nativeLocationSub}>
                   Find nearest artisans with live GPS distance sorting
                 </Text>
@@ -5561,8 +5793,9 @@ function NativeApp() {
               <TouchableOpacity
                 style={styles.nativeDispatchCloseBtn}
                 onPress={() => setIsLocationModalOpen(false)}
+                accessibilityLabel="Close location modal"
               >
-                <Text style={styles.nativeDispatchCloseText}>✕</Text>
+                <Ionicons name="close" size={17} color="#ffffff" />
               </TouchableOpacity>
             </View>
 
@@ -5577,7 +5810,7 @@ function NativeApp() {
                 }}
               >
                 <View style={styles.nativeLiveGpsIconBox}>
-                  <Text style={{ fontSize: 18 }}>🧭</Text>
+                  <Ionicons name="compass-outline" size={20} color="#FFA500" />
                 </View>
                 <View style={{ flex: 1 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -5629,10 +5862,20 @@ function NativeApp() {
                       ]}
                       onPress={() => handleSelectPresetLocation(loc)}
                     >
-                      <Text style={[styles.nativeLocPresetText, isSel && styles.nativeLocPresetTextActive]}>
-                        📍 {loc.city}, {loc.state} ({loc.pincode})
-                      </Text>
-                      {isSel && <Text style={{ color: '#FFA500', fontWeight: '900' }}>✓</Text>}
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1, paddingRight: 8 }}>
+                        <Ionicons
+                          name="location-outline"
+                          size={14}
+                          color={isSel ? '#FFD700' : '#94a3b8'}
+                        />
+                        <Text
+                          style={[styles.nativeLocPresetText, isSel && styles.nativeLocPresetTextActive, { flexShrink: 1 }]}
+                          numberOfLines={1}
+                        >
+                          {loc.city}, {loc.state} ({loc.pincode})
+                        </Text>
+                      </View>
+                      {isSel && <Ionicons name="checkmark" size={16} color="#FFA500" />}
                     </TouchableOpacity>
                   );
                 })}
@@ -5652,19 +5895,26 @@ function NativeApp() {
         <View style={styles.cropModalOverlay}>
           <View style={styles.cropModalCard}>
             <View style={styles.cropModalHeader}>
-              <Text style={styles.cropModalTitle}>✨ Adjust Profile Picture</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Ionicons name="crop-outline" size={16} color="#FFD700" />
+                <Text style={styles.cropModalTitle}>Adjust Profile Picture</Text>
+              </View>
               <TouchableOpacity
                 onPress={() => setIsCropModalOpen(false)}
                 style={styles.nativeDispatchCloseBtn}
+                accessibilityLabel="Close crop modal"
               >
-                <Text style={styles.nativeDispatchCloseText}>✕</Text>
+                <Ionicons name="close" size={17} color="#ffffff" />
               </TouchableOpacity>
             </View>
 
             <View style={styles.cropModalBody}>
-              <Text style={styles.cropModalHint}>
-                ✋ Drag photo to frame face inside the golden circle
-              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <Ionicons name="move-outline" size={14} color="#cbd5e1" />
+                <Text style={styles.cropModalHint}>
+                  Drag photo to frame face inside the golden circle
+                </Text>
+              </View>
 
               {/* 240x240 Interactive Viewport with Circular Ring Mask */}
               <View style={styles.cropViewport} {...cropPanResponder.panHandlers}>
@@ -5709,13 +5959,15 @@ function NativeApp() {
                   style={styles.cropControlBtn}
                   onPress={() => setCropZoom((z) => Math.max(1, Math.round((z - 0.2) * 10) / 10))}
                 >
-                  <Text style={styles.cropControlBtnText}>➖ Zoom Out</Text>
+                  <Ionicons name="remove-outline" size={15} color="#fbbf24" />
+                  <Text style={styles.cropControlBtnText}>Zoom Out</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.cropControlBtn}
                   onPress={() => setCropZoom((z) => Math.min(3, Math.round((z + 0.2) * 10) / 10))}
                 >
-                  <Text style={styles.cropControlBtnText}>➕ Zoom In</Text>
+                  <Ionicons name="add-outline" size={15} color="#fbbf24" />
+                  <Text style={styles.cropControlBtnText}>Zoom In</Text>
                 </TouchableOpacity>
               </View>
 
@@ -5725,7 +5977,8 @@ function NativeApp() {
                   style={styles.cropControlBtn}
                   onPress={() => setCropRotation((r) => (r + 90) % 360)}
                 >
-                  <Text style={styles.cropControlBtnText}>↻ Rotate 90°</Text>
+                  <Ionicons name="refresh-outline" size={15} color="#fbbf24" />
+                  <Text style={styles.cropControlBtnText}>Rotate 90°</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.cropControlBtn}
@@ -5736,7 +5989,8 @@ function NativeApp() {
                     setCropOffset({ x: 0, y: 0 });
                   }}
                 >
-                  <Text style={styles.cropControlBtnText}>↺ Reset View</Text>
+                  <Ionicons name="arrow-undo-outline" size={15} color="#fbbf24" />
+                  <Text style={styles.cropControlBtnText}>Reset View</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -5757,7 +6011,8 @@ function NativeApp() {
                   setIsCropModalOpen(false);
                 }}
               >
-                <Text style={styles.cropApplyBtnText}>✓ Apply Photo</Text>
+                <Ionicons name="checkmark-circle-outline" size={16} color="#001F3F" />
+                <Text style={styles.cropApplyBtnText}>Apply Photo</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -5805,7 +6060,7 @@ class RootErrorBoundary extends React.Component<
           <SafeAreaView style={styles.errorBoundaryContainer} edges={['top', 'bottom', 'left', 'right']}>
             <StatusBar style="light" backgroundColor="#0B192C" translucent={false} />
             <View style={styles.errorBoundaryCard}>
-              <Text style={styles.errorBoundaryIcon}>⚠️</Text>
+              <Ionicons name="alert-circle-outline" size={38} color="#FFA500" style={{ marginBottom: 12 }} />
               <Text style={styles.errorBoundaryTitle}>Quick Karya Recovery</Text>
               <Text style={styles.errorBoundaryMsg}>
                 Something unexpected happened while opening this screen. Your saved data is safe.
@@ -6011,17 +6266,20 @@ const styles = StyleSheet.create({
   },
   header: {
     backgroundColor: '#001F3F',
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 12,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
+    overflow: 'hidden',
     borderBottomWidth: 1,
     borderBottomColor: '#0a2e5c'
   },
   brandRow: {
     flexDirection: 'row',
-    alignItems: 'center'
+    alignItems: 'center',
+    flexShrink: 0
   },
   logoBadge: {
     width: 38,
@@ -6063,9 +6321,15 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8
   },
   locationPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '46%',
     backgroundColor: '#0a2e5c',
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#1e4d8c'
@@ -6187,6 +6451,10 @@ const styles = StyleSheet.create({
     marginBottom: 16
   },
   emptyButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
     backgroundColor: '#FFA500',
     paddingHorizontal: 20,
     paddingVertical: 12,
@@ -6390,6 +6658,9 @@ const styles = StyleSheet.create({
     color: '#001F3F'
   },
   cardPortfolioPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
     backgroundColor: '#eff6ff',
     paddingHorizontal: 5,
     paddingVertical: 1,
@@ -6413,6 +6684,7 @@ const styles = StyleSheet.create({
   cardRatingBadge: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 3,
     backgroundColor: '#fffbeb',
     borderWidth: 1,
     borderColor: '#fde68a',
@@ -6726,6 +6998,9 @@ const styles = StyleSheet.create({
     marginTop: 6
   },
   photoActionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingVertical: 4,
     paddingHorizontal: 8,
     backgroundColor: '#ffffff',
@@ -6764,12 +7039,15 @@ const styles = StyleSheet.create({
   },
   pickerBtn: {
     flex: 1,
+    flexDirection: 'row',
     backgroundColor: '#ffffff',
     borderWidth: 1,
     borderColor: '#FFE082',
     paddingVertical: 10,
     borderRadius: 10,
-    alignItems: 'center'
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6
   },
   pickerBtnText: {
     fontSize: 12,
@@ -6962,10 +7240,13 @@ const styles = StyleSheet.create({
     fontWeight: '600'
   },
   submitButton: {
+    flexDirection: 'row',
     backgroundColor: '#FFA500',
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
     marginTop: 18
   },
   submitButtonText: {
@@ -7369,6 +7650,7 @@ const styles = StyleSheet.create({
   gpsAutoFillBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
     backgroundColor: '#FFF8E7',
     borderColor: '#FFE082',
     borderWidth: 1,
@@ -7629,10 +7911,13 @@ const styles = StyleSheet.create({
     marginTop: 2
   },
   profileActionBtn: {
+    flexDirection: 'row',
     backgroundColor: '#001F3F',
     borderRadius: 10,
     paddingVertical: 12,
-    alignItems: 'center'
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7
   },
   profileActionBtnText: {
     color: '#ffffff',
@@ -7717,15 +8002,20 @@ const styles = StyleSheet.create({
     marginTop: 10
   },
   authTrustBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     backgroundColor: '#0a2e5c',
-    color: '#FFD700',
-    fontSize: 11,
-    fontWeight: '700',
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: '#1e4d8c'
+  },
+  authTrustBadgeText: {
+    color: '#FFD700',
+    fontSize: 11,
+    fontWeight: '700'
   },
   authCard: {
     backgroundColor: '#ffffff',
@@ -7752,6 +8042,9 @@ const styles = StyleSheet.create({
     lineHeight: 18
   },
   authErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
     backgroundColor: '#fef2f2',
     borderWidth: 1,
     borderColor: '#fecaca',
@@ -7852,7 +8145,9 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: '#001F3F',
+    backgroundColor: '#FFF8E7',
+    borderWidth: 1,
+    borderColor: '#FFA500',
     alignItems: 'center',
     justifyContent: 'center'
   },
@@ -8232,12 +8527,31 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#a7f3d0'
   },
+  settingsToggleOnBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#ecfdf5',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#a7f3d0'
+  },
+  settingsToggleOnText: {
+    color: '#059669',
+    fontSize: 11,
+    fontWeight: '800'
+  },
   settingsDivider: {
     height: 1,
     backgroundColor: '#f1f5f9',
     marginVertical: 8
   },
   settingsActionBtnSmall: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: '#FFF8E7',
     borderWidth: 1,
     borderColor: '#FFA500',
@@ -8251,6 +8565,7 @@ const styles = StyleSheet.create({
     fontWeight: '700'
   },
   settingsMenuBtn: {
+    flexDirection: 'row',
     backgroundColor: '#f8fafc',
     borderWidth: 1,
     borderColor: '#e2e8f0',
@@ -8258,6 +8573,8 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 14,
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
     marginBottom: 8
   },
   settingsMenuBtnText: {
@@ -8321,13 +8638,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF'
   },
   settingsLogoutBtn: {
+    flexDirection: 'row',
     backgroundColor: '#fef2f2',
     borderWidth: 1,
     borderColor: '#fecaca',
     borderRadius: 12,
     paddingVertical: 12,
     paddingHorizontal: 14,
-    alignItems: 'center'
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8
   },
   settingsLogoutBtnText: {
     color: '#dc2626',
@@ -8505,6 +8825,8 @@ const styles = StyleSheet.create({
   },
   authRoleContinueBtn: {
     width: '100%',
+    flexDirection: 'row',
+    gap: 6,
     backgroundColor: '#001F3F',
     borderWidth: 1.5,
     borderColor: '#FFA500',
@@ -8547,11 +8869,13 @@ const styles = StyleSheet.create({
   },
   callNowButtonCompact: {
     flex: 1.15,
+    flexDirection: 'row',
     backgroundColor: '#FFA500',
     borderRadius: 8,
     paddingVertical: 6.5,
     alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'center',
+    gap: 4
   },
   callNowButtonCompactText: {
     fontSize: 11.5,
@@ -8560,13 +8884,15 @@ const styles = StyleSheet.create({
   },
   shareGpsCompactBtn: {
     flex: 1.1,
+    flexDirection: 'row',
     backgroundColor: '#001F3F',
     borderWidth: 1,
     borderColor: '#FFA500',
     borderRadius: 8,
     paddingVertical: 6.5,
     alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'center',
+    gap: 4
   },
   shareGpsCompactBtnText: {
     fontSize: 11,
@@ -8575,13 +8901,15 @@ const styles = StyleSheet.create({
   },
   rateArtisanCompactBtn: {
     flex: 0.9,
+    flexDirection: 'row',
     backgroundColor: '#fffbeb',
     borderWidth: 1,
     borderColor: '#FFA500',
     borderRadius: 8,
     paddingVertical: 6.5,
     alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'center',
+    gap: 4
   },
   rateArtisanCompactBtnText: {
     fontSize: 11,
@@ -8837,6 +9165,9 @@ const styles = StyleSheet.create({
     marginTop: 1
   },
   detailRateSmallBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: '#002b54',
     borderColor: '#FFA500',
     borderWidth: 1,
@@ -8916,6 +9247,8 @@ const styles = StyleSheet.create({
   },
   detailBottomRateBtn: {
     flex: 1,
+    flexDirection: 'row',
+    gap: 6,
     backgroundColor: '#002b54',
     borderColor: '#FFA500',
     borderWidth: 1,
@@ -9063,10 +9396,13 @@ const styles = StyleSheet.create({
   },
   ratingSubmitBtn: {
     flex: 1,
+    flexDirection: 'row',
+    gap: 6,
     paddingVertical: 10,
     borderRadius: 10,
     backgroundColor: '#FFA500',
-    alignItems: 'center'
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   ratingSubmitBtnDisabled: {
     opacity: 0.6
@@ -9839,6 +10175,9 @@ const styles = StyleSheet.create({
     marginRight: 6
   },
   nativeDetectGpsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     backgroundColor: '#FFA500',
     borderRadius: 8,
     paddingHorizontal: 9,
@@ -9909,10 +10248,13 @@ const styles = StyleSheet.create({
     marginTop: 3
   },
   nativePrimaryCallBtn: {
+    flexDirection: 'row',
+    gap: 7,
     backgroundColor: '#FFA500',
     borderRadius: 12,
     paddingVertical: 13,
-    alignItems: 'center'
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   nativePrimaryCallBtnText: {
     color: '#001F3F',
@@ -9921,12 +10263,15 @@ const styles = StyleSheet.create({
   },
   nativeWhatsappBtn: {
     flex: 1,
+    flexDirection: 'row',
+    gap: 6,
     backgroundColor: '#002a1a',
     borderWidth: 1,
     borderColor: '#10b981',
     borderRadius: 12,
     paddingVertical: 11,
-    alignItems: 'center'
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   nativeWhatsappBtnText: {
     color: '#6ee7b7',
@@ -9935,12 +10280,15 @@ const styles = StyleSheet.create({
   },
   nativeShareDetailsBtn: {
     flex: 1,
+    flexDirection: 'row',
+    gap: 6,
     backgroundColor: '#001428',
     borderWidth: 1,
     borderColor: '#1e4d8c',
     borderRadius: 12,
     paddingVertical: 11,
-    alignItems: 'center'
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   nativeShareDetailsBtnText: {
     color: '#e2e8f0',
@@ -10169,12 +10517,15 @@ const styles = StyleSheet.create({
   },
   cropControlBtn: {
     flex: 1,
+    flexDirection: 'row',
+    gap: 6,
     backgroundColor: '#002b54',
     borderWidth: 1,
     borderColor: '#0a2e5c',
     borderRadius: 10,
     paddingVertical: 9,
-    alignItems: 'center'
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   cropControlBtnText: {
     color: '#fbbf24',
@@ -10205,10 +10556,13 @@ const styles = StyleSheet.create({
   },
   cropApplyBtn: {
     flex: 1,
+    flexDirection: 'row',
+    gap: 6,
     backgroundColor: '#FFA500',
     borderRadius: 12,
     paddingVertical: 11,
-    alignItems: 'center'
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   cropApplyBtnText: {
     color: '#001F3F',
@@ -10218,6 +10572,7 @@ const styles = StyleSheet.create({
 
   /* COLLAPSIBLE CALL HISTORY BUTTON STYLES */
   collapsibleCallToggleBtn: {
+    flexDirection: 'row',
     backgroundColor: '#001F3F',
     borderWidth: 1.5,
     borderColor: '#FFA500',
@@ -10225,7 +10580,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 14,
     alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'space-between'
   },
   collapsibleCallToggleText: {
     color: '#FFD700',
@@ -10378,6 +10733,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 44,
     right: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     backgroundColor: '#FFA500',
     paddingHorizontal: 14,
     paddingVertical: 8,

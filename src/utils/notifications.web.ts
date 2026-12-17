@@ -111,7 +111,7 @@ export async function triggerIncomingWorkerLocalNotification(notif: WorkerNotifi
 }
 
 export async function triggerRegistrationNotification(workerName: string, category: string) {
-  const title = '🎉 Profile Registered Successfully!';
+  const title = 'Profile Registered Successfully!';
   const body = `Welcome ${workerName}! Your profile is now live in the Quick Karya ${category} proximity directory.`;
 
   dispatchInAppBanner(title, body, 'success');

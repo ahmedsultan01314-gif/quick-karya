@@ -17,7 +17,7 @@ const RATING_LABELS: Record<number, string> = {
   2: '2 Stars - Fair / Needs Improvement',
   3: '3 Stars - Good Service',
   4: '4 Stars - Very Good & Punctual',
-  5: '5 Stars - Excellent & Highly Recommended! ⭐'
+  5: '5 Stars - Excellent & Highly Recommended!'
 };
 
 export const RatingModal: React.FC<RatingModalProps> = ({
@@ -109,7 +109,7 @@ export const RatingModal: React.FC<RatingModalProps> = ({
             <X className="w-5 h-5" />
           </button>
           <div className="flex items-center gap-2">
-            <span className="text-xl">⭐</span>
+            <Star className="w-5 h-5 text-amber-400 fill-amber-400 shrink-0" />
             <h3 className="text-base font-bold text-white">Rate Artisan</h3>
           </div>
           <p className="text-xs text-[#FFD700] mt-1 font-medium">
@@ -196,9 +196,16 @@ export const RatingModal: React.FC<RatingModalProps> = ({
                 <button
                   type="submit"
                   disabled={loading}
-                  className="flex-1 py-2.5 px-3 bg-[#FFA500] hover:bg-[#FF8C00] active:bg-[#e07b00] text-[#001F3F] rounded-xl text-xs font-black disabled:opacity-50 cursor-pointer shadow-md transition-all"
+                  className="flex-1 py-2.5 px-3 bg-[#FFA500] hover:bg-[#FF8C00] active:bg-[#e07b00] text-[#001F3F] rounded-xl text-xs font-black disabled:opacity-50 cursor-pointer shadow-md transition-all inline-flex items-center justify-center gap-1.5"
                 >
-                  {loading ? 'Submitting...' : 'Submit Rating ⭐'}
+                  {loading ? (
+                    'Submitting...'
+                  ) : (
+                    <>
+                      <Star className="w-3.5 h-3.5 fill-current" />
+                      <span>Submit Rating</span>
+                    </>
+                  )}
                 </button>
               </div>
             </form>

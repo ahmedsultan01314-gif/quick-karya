@@ -23,9 +23,9 @@ export const Header: React.FC<HeaderProps> = ({
         </span>
       </div>
 
-      <div className="max-w-md mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <div className="max-w-md mx-auto px-3.5 py-3 flex items-center justify-between gap-2">
         {/* Brand */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 shrink-0">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 p-0.5 border border-amber-300/60 shadow-md shrink-0 overflow-hidden ring-1 ring-amber-400/40">
             <img
               src="/assets/icon.png"
@@ -34,25 +34,25 @@ export const Header: React.FC<HeaderProps> = ({
             />
           </div>
           <div>
-            <h1 className="text-lg font-black tracking-tight leading-none text-white flex items-center gap-1">
+            <h1 className="text-base sm:text-lg font-black tracking-tight leading-none text-white flex items-center gap-1 whitespace-nowrap">
               Quick Karya
             </h1>
-            <p className="text-[10px] font-black uppercase tracking-wider text-amber-400 mt-0.5">
+            <p className="text-[9.5px] sm:text-[10px] font-black uppercase tracking-wider text-amber-400 mt-0.5 whitespace-nowrap">
               DIRECT ARTISAN CALL DIRECTORY
             </p>
           </div>
         </div>
 
         {/* Location Pill & Refresh Action */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-end">
           <button
             id="header-location-pill"
             onClick={onOpenLocationModal}
-            className="flex items-center gap-1.5 bg-[#0a2e5c] hover:bg-[#0f3d7a] border border-[#1e4d8c] rounded-full px-2.5 py-1 text-xs transition-colors cursor-pointer"
+            className="min-w-0 max-w-full flex items-center gap-1.5 bg-[#0a2e5c] hover:bg-[#0f3d7a] border border-[#1e4d8c] rounded-full px-2.5 py-1 text-xs transition-colors cursor-pointer"
             title="Click to change location or use GPS"
           >
             {userLocation.isLiveGps ? (
-              <span className="relative flex h-2 w-2">
+              <span className="relative flex h-2 w-2 shrink-0">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-400"></span>
               </span>
@@ -60,24 +60,24 @@ export const Header: React.FC<HeaderProps> = ({
               <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             )}
 
-            <div className="text-left max-w-[120px] truncate leading-tight">
+            <div className="text-left min-w-0 flex-1 leading-tight">
               <span className="font-bold text-white text-[11px] block truncate">
                 {userLocation.city || 'Select Area'}
               </span>
               {userLocation.pincode && (
-                <span className="text-[9px] text-amber-300/80 block -mt-0.5">
+                <span className="text-[9px] text-amber-300/80 block -mt-0.5 truncate">
                   {userLocation.pincode}
                 </span>
               )}
             </div>
 
-            <ChevronDown className="w-3 h-3 text-amber-300 shrink-0" />
+            <ChevronDown className="w-3.5 h-3.5 text-amber-300 shrink-0" />
           </button>
 
           <button
             id="header-gps-refresh-btn"
             onClick={onRefreshGps}
-            className="p-1.5 rounded-full bg-[#0a2e5c] hover:bg-[#0f3d7a] text-amber-300 hover:text-white border border-[#1e4d8c] transition-colors cursor-pointer"
+            className="p-1.5 rounded-full bg-[#0a2e5c] hover:bg-[#0f3d7a] text-amber-300 hover:text-white border border-[#1e4d8c] transition-colors cursor-pointer shrink-0"
             title="Refresh GPS Coordinates"
           >
             <RotateCw className="w-3.5 h-3.5" />

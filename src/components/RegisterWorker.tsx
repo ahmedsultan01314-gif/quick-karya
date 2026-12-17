@@ -26,7 +26,8 @@ import {
   Crop,
   Image as ImageIcon,
   Plus,
-  Trash2
+  Trash2,
+  Pencil
 } from 'lucide-react';
 import { triggerRegistrationNotification } from '../utils/notifications';
 import { PhotoCropModal } from './PhotoCropModal';
@@ -145,19 +146,19 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
             if (data.state) setState(data.state);
             if (data.city) setCity(data.city);
             if (data.pincode) setPincode(data.pincode);
-            setGpsNotice(`✓ Auto-filled: ${data.city || 'Area'}, ${data.state || ''} ${data.pincode ? `(${data.pincode})` : ''}`);
+            setGpsNotice(`Auto-filled: ${data.city || 'Area'}, ${data.state || ''} ${data.pincode ? `(${data.pincode})` : ''}`);
           } else if (userLocation.city) {
             if (userLocation.state) setState(userLocation.state);
             if (userLocation.city) setCity(userLocation.city);
             if (userLocation.pincode) setPincode(userLocation.pincode);
-            setGpsNotice(`✓ Auto-filled from GPS: ${userLocation.city}, ${userLocation.state || ''}`);
+            setGpsNotice(`Auto-filled from GPS: ${userLocation.city}, ${userLocation.state || ''}`);
           }
         } catch {
           if (userLocation.city) {
             if (userLocation.state) setState(userLocation.state);
             if (userLocation.city) setCity(userLocation.city);
             if (userLocation.pincode) setPincode(userLocation.pincode);
-            setGpsNotice(`✓ Auto-filled: ${userLocation.city}`);
+            setGpsNotice(`Auto-filled: ${userLocation.city}`);
           }
         } finally {
           setGpsDetecting(false);
@@ -168,7 +169,7 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
           if (userLocation.state) setState(userLocation.state);
           if (userLocation.city) setCity(userLocation.city);
           if (userLocation.pincode) setPincode(userLocation.pincode);
-          setGpsNotice(`✓ Auto-filled: ${userLocation.city}`);
+          setGpsNotice(`Auto-filled: ${userLocation.city}`);
         } else {
           setError(`GPS detection: ${err.message}`);
         }
@@ -672,7 +673,7 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
               title="Open full view of all service categories"
             >
               <span className="tracking-widest">•••</span>
-              <span className="animate-pulse font-extrabold text-amber-900">→</span>
+              <ArrowRight className="w-3 h-3 animate-pulse text-amber-900" />
               <span>View All ({CATEGORIES.length})</span>
             </button>
           </div>
@@ -755,13 +756,14 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
                   key={role}
                   type="button"
                   onClick={() => setSubRole(subRole === role ? '' : role)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer inline-flex items-center gap-1 ${
                     subRole === role
                       ? 'bg-[#001F3F] text-white border-[#001F3F] shadow-xs'
                       : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
                   }`}
                 >
-                  {subRole === role ? `✓ ${role}` : role}
+                  {subRole === role && <Check className="w-3 h-3 shrink-0" />}
+                  <span>{role}</span>
                 </button>
               ))}
             </div>
@@ -839,14 +841,18 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
 
           {/* GPS Detection Confirmation Banner */}
           {gpsNotice && (
-            <div className="mb-2 p-2 rounded-lg bg-amber-50/80 border border-amber-200 text-[11px] text-[#001F3F] font-medium flex items-center justify-between">
-              <span>{gpsNotice}</span>
+            <div className="mb-2 p-2 rounded-lg bg-amber-50/80 border border-amber-200 text-[11px] text-[#001F3F] font-medium flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="truncate">{gpsNotice}</span>
+              </span>
               <button
                 type="button"
                 onClick={() => setGpsNotice(null)}
-                className="text-[#FFA500] hover:text-[#001F3F] ml-2"
+                aria-label="Dismiss GPS notice"
+                className="text-[#FFA500] hover:text-[#001F3F] ml-1 inline-flex items-center justify-center shrink-0"
               >
-                ✕
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
@@ -946,9 +952,10 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
                 <button
                   type="button"
                   onClick={() => setCityDropdownOpen(false)}
-                  className="text-gray-400 hover:text-gray-600 px-1"
+                  className="text-gray-400 hover:text-gray-600 px-1 inline-flex items-center gap-1"
                 >
-                  ✕ Close
+                  <X className="w-3 h-3" />
+                  <span>Close</span>
                 </button>
               </div>
 
@@ -959,7 +966,10 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
                   onClick={() => setCityDropdownOpen(false)}
                   className="w-full text-left px-3.5 py-2 text-xs text-[#001F3F] font-bold bg-amber-50 hover:bg-amber-100 border-b border-amber-200 flex items-center justify-between cursor-pointer"
                 >
-                  <span>✍️ Use custom: &quot;{city.trim()}&quot;</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Pencil className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                    <span>Use custom: &quot;{city.trim()}&quot;</span>
+                  </span>
                   <span className="text-[10px] bg-amber-200 text-[#001F3F] px-1.5 py-0.5 rounded">Custom</span>
                 </button>
               )}
