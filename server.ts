@@ -15,7 +15,7 @@ import {
   isMockOrTestProfile,
   isPurgedAccountProfile,
   deleteAccountAndAssociatedData,
-  enforceFirestoreSecurityAndCleanup,
+  isQuotaExceededError,
   saveCallLogToCloud,
   deleteCallLogFromCloud,
   saveUserToCloud,
@@ -60,12 +60,19 @@ try {
       workers = cleanAndDeduplicateWorkers(cloudWorkers);
     },
     (err) => {
-      console.warn('Server Firestore sync error:', err);
+      if (!isQuotaExceededError(err)) {
+        console.warn('Server Firestore sync error:', err);
+      }
     }
   );
 } catch (e) {
   console.warn('Could not initialize server Firestore listener:', e);
 }
+
+process.on('unhandledRejection', (reason) => {
+  if (isQuotaExceededError(reason)) return;
+  console.warn('Unhandled promise rejection:', reason);
+});
 
 // In-memory OTP storage with expiration & attempt tracking
 interface OtpRecord {
@@ -1796,10 +1803,15 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Quick Karya server running on http://0.0.0.0:${PORT}`);
-    enforceFirestoreSecurityAndCleanup({ force: true }).catch(() => {});
+  });
+  server.on('error', (err) => {
+    console.error('HTTP server error:', err);
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('Failed to start Quick Karya server:', err);
+  process.exit(1);
+});
