@@ -21,8 +21,14 @@ import {
   Trash2,
   Clock,
   Share2,
-  ExternalLink
+  ExternalLink,
+  FileText,
+  ShieldAlert,
+  Mail,
+  Lock
 } from 'lucide-react';
+import { LegalDocType } from '../data/legal';
+import { LegalDocumentModal } from './LegalDocumentModal';
 import {
   getCallHistory,
   addCallRecord,
@@ -40,6 +46,11 @@ import {
   getWebNotificationPermission,
   requestWebNotificationPermission
 } from '../utils/notifications';
+
+const SUPPORT_EMAIL = 'quickkaryasupport@gmail.com';
+const SUPPORT_MAILTO_URL = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
+  'Quick Karya Support / Report'
+)}`;
 
 interface SettingsViewProps {
   user: AppUser | null;
@@ -72,6 +83,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [callAlerts, setCallAlerts] = useState(true);
   const [autoShareGps, setAutoShareGps] = useState(true);
   const [clearingCache, setClearingCache] = useState(false);
+  const [legalDocOpen, setLegalDocOpen] = useState<LegalDocType | null>(null);
   const [clearedNotice, setClearedNotice] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -303,10 +315,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <h3 className="font-bold text-gray-900 text-sm truncate">
                   {user?.name || 'Quick Karya Member'}
                 </h3>
-                {user?.verified && (
-                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-300">
-                    <Check className="w-3 h-3 text-emerald-600" />
-                    Verified
+                {hasActiveWorkerProfile && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 text-[#001F3F] text-[10px] font-bold border border-amber-300 whitespace-nowrap">
+                    Registered Worker
                   </span>
                 )}
               </div>
@@ -829,6 +840,80 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
+        {/* Helpline (Email-Only Support) */}
+        <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-xs space-y-2.5">
+          <div className="flex items-center gap-2 border-b border-gray-100 pb-2">
+            <Mail className="w-4 h-4 text-[#FFA500]" />
+            <h4 className="font-bold text-gray-900 text-xs uppercase tracking-wider">
+              Helpline
+            </h4>
+          </div>
+
+          <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-2">
+            <p className="text-xs font-bold text-[#001F3F] break-all select-all">
+              {SUPPORT_EMAIL}
+            </p>
+            <a
+              id="settings-email-support-btn"
+              href={SUPPORT_MAILTO_URL}
+              className="w-full py-2.5 px-3 rounded-xl bg-[#001F3F] hover:bg-[#002e5d] text-[#FFD700] border border-[#FFA500] text-xs font-extrabold flex items-center justify-center gap-2 transition-all"
+            >
+              <Mail className="w-3.5 h-3.5 text-[#FFA500]" />
+              <span>Email Support</span>
+            </a>
+            <p className="text-[11px] text-gray-600 leading-snug">
+              Email us for support or reports. Replies are sent within 1 week (often earlier).
+            </p>
+          </div>
+        </div>
+
+        {/* Legal & Safety */}
+        <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-xs space-y-2.5">
+          <div className="flex items-center gap-2 border-b border-gray-100 pb-2">
+            <ShieldAlert className="w-4 h-4 text-[#FFA500]" />
+            <h4 className="font-bold text-gray-900 text-xs uppercase tracking-wider">
+              Legal &amp; Safety
+            </h4>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setLegalDocOpen('terms')}
+            className="w-full py-2.5 px-3 rounded-xl bg-gray-50 hover:bg-amber-50/70 border border-gray-200 text-xs font-bold text-[#001F3F] flex items-center justify-between cursor-pointer transition-all"
+          >
+            <span className="flex items-center gap-2">
+              <FileText className="w-3.5 h-3.5 text-[#FFA500]" />
+              Terms &amp; Conditions
+            </span>
+            <ChevronRight className="w-4 h-4 text-gray-400" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setLegalDocOpen('disclaimer')}
+            className="w-full py-2.5 px-3 rounded-xl bg-gray-50 hover:bg-amber-50/70 border border-gray-200 text-xs font-bold text-[#001F3F] flex items-center justify-between cursor-pointer transition-all"
+          >
+            <span className="flex items-center gap-2">
+              <ShieldAlert className="w-3.5 h-3.5 text-[#FFA500]" />
+              Safety Disclaimer
+            </span>
+            <ChevronRight className="w-4 h-4 text-gray-400" />
+          </button>
+
+          <button
+            type="button"
+            id="settings-privacy-policy-btn"
+            onClick={() => setLegalDocOpen('privacy')}
+            className="w-full py-2.5 px-3 rounded-xl bg-gray-50 hover:bg-amber-50/70 border border-gray-200 text-xs font-bold text-[#001F3F] flex items-center justify-between cursor-pointer transition-all"
+          >
+            <span className="flex items-center gap-2">
+              <Lock className="w-3.5 h-3.5 text-[#FFA500]" />
+              Privacy Policy
+            </span>
+            <ChevronRight className="w-4 h-4 text-gray-400" />
+          </button>
+        </div>
+
         {/* App Information */}
         <div className="text-center py-3 space-y-1">
           <p className="text-xs font-black text-[#001F3F] tracking-wide">Quick Karya v3.2.0</p>
@@ -837,6 +922,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </p>
         </div>
       </div>
+      <LegalDocumentModal docType={legalDocOpen} onClose={() => setLegalDocOpen(null)} />
     </div>
   );
 };

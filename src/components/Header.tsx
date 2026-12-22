@@ -15,14 +15,6 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   return (
     <header className="sticky top-0 z-30 bg-[#001F3F] text-white shadow-md border-b border-[#0a2e5c]">
-      {/* Top status strip */}
-      <div className="bg-[#00162e] px-4 py-1 text-[11px] text-amber-200 flex items-center justify-between border-b border-[#0a2e5c]/60">
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
-          <span className="font-medium text-amber-300">Verified Local Artisans • On-Demand Direct Calling</span>
-        </span>
-      </div>
-
       <div className="max-w-md mx-auto px-3.5 py-3 flex items-center justify-between gap-2">
         {/* Brand */}
         <div className="flex items-center gap-2 shrink-0">

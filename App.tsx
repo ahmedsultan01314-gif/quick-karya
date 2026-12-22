@@ -16,7 +16,8 @@ import {
   Animated,
   ActivityIndicator,
   PanResponder,
-  Share
+  Share,
+  useWindowDimensions
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
@@ -41,6 +42,17 @@ import {
   DEFAULT_POPULAR_CITIES,
   getCitiesForState
 } from './src/data/indianStates';
+import {
+  LegalDocType,
+  LEGAL_CONSENT_VERSION,
+  SAFETY_NOTICE_SHORT,
+  TERMS_SECTIONS,
+  DISCLAIMER_SECTIONS,
+  PRIVACY_POLICY_TITLE,
+  PRIVACY_POLICY_UPDATED,
+  PRIVACY_POLICY_SUPPORT_EMAIL,
+  PRIVACY_SECTIONS
+} from './src/data/legal';
 import {
   ActiveTab,
   ServiceCategory,
@@ -69,7 +81,6 @@ import {
   fetchReviewsForWorker,
   saveUserToCloud,
   fetchUserFromCloud,
-  enforceFirestoreSecurityAndCleanup,
   purgeLocalStorageArtifacts,
   signInWithEmail,
   signUpWithEmail,
@@ -117,6 +128,10 @@ const CALL_HISTORY_ASYNC_KEY = '@quickkarya_call_history_v1';
 const SAVED_GOOGLE_ACCOUNTS_KEY = '@quickkarya_saved_google_accounts_v1';
 const SHARE_APP_URL = 'https://ais-pre-hpm4hugeyt2slmwiro2zk5-94418484178.asia-southeast1.run.app';
 const INSTAGRAM_PROFILE_URL = 'https://www.instagram.com/quickkarya';
+const SUPPORT_EMAIL = 'quickkaryasupport@gmail.com';
+const SUPPORT_MAILTO_URL = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
+  'Quick Karya Support / Report'
+)}`;
 
 const AnimatedView = Animated.View as any;
 const AnimatedText = Animated.Text as any;
@@ -382,6 +397,9 @@ function NativeApp() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [pendingVerifiedUser, setPendingVerifiedUser] = useState<AppUser | null>(null);
+  const [roleConsentAccepted, setRoleConsentAccepted] = useState(false);
+  const [regConsentAccepted, setRegConsentAccepted] = useState(false);
+  const [legalModalType, setLegalModalType] = useState<LegalDocType | null>(null);
   const [showSplashScreen, setShowSplashScreen] = useState(true);
 
   // Email & Password Auth State
@@ -459,14 +477,37 @@ function NativeApp() {
   const [nativePushPermStatus, setNativePushPermStatus] = useState<'granted' | 'denied' | 'undetermined'>('undetermined');
   const backfilledWorkerIdentityRef = useRef<string | null>(null);
   const [isSettingsCallHistoryExpanded, setIsSettingsCallHistoryExpanded] = useState(false);
-  const [lightboxPhotoUri, setLightboxPhotoUri] = useState<string | null>(null);
+  const { width: windowWidth } = useWindowDimensions();
+  const [lightboxPhotos, setLightboxPhotos] = useState<string[]>([]);
+  const [lightboxIndex, setLightboxIndex] = useState<number>(0);
+  const lightboxScrollRef = useRef<ScrollView | null>(null);
+  const openLightbox = useCallback((photos: string[], startIndex: number) => {
+    if (!Array.isArray(photos) || photos.length === 0) return;
+    const clamped = Math.max(0, Math.min(startIndex, photos.length - 1));
+    setLightboxPhotos(photos);
+    setLightboxIndex(clamped);
+    requestAnimationFrame(() => {
+      lightboxScrollRef.current?.scrollTo({ x: clamped * windowWidth, animated: false });
+    });
+  }, [windowWidth]);
+  const closeLightbox = useCallback(() => {
+    setLightboxPhotos([]);
+    setLightboxIndex(0);
+  }, []);
+  const goToLightboxSlide = useCallback(
+    (nextIndex: number) => {
+      const clamped = Math.max(0, Math.min(nextIndex, Math.max(0, lightboxPhotos.length - 1)));
+      setLightboxIndex(clamped);
+      lightboxScrollRef.current?.scrollTo({ x: clamped * windowWidth, animated: true });
+    },
+    [lightboxPhotos.length, windowWidth]
+  );
 
   // Configure native Google Sign-In & run startup mock/duplicate purge
   useEffect(() => {
     configureNativeGoogleSignIn();
     purgeLocalStorageArtifacts();
     AsyncStorage.removeItem(SAVED_GOOGLE_ACCOUNTS_KEY).catch(() => {});
-    enforceFirestoreSecurityAndCleanup().catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -795,6 +836,13 @@ function NativeApp() {
 
   const handleConfirmRole = async (role: UserRole) => {
     if (!pendingVerifiedUser || roleConfirmLoading) return;
+    if (!roleConsentAccepted) {
+      Alert.alert(
+        'Consent Required',
+        'Please agree to the Terms & Conditions and Safety Disclaimer to continue.'
+      );
+      return;
+    }
     setRoleConfirmLoading(true);
     try {
       const workerId =
@@ -807,7 +855,9 @@ function NativeApp() {
       role,
       workerId,
       name: loginName.trim() || pendingVerifiedUser.name,
-      verified: true
+      verified: true,
+      consentAcceptedAt: pendingVerifiedUser.consentAcceptedAt || new Date().toISOString(),
+      consentVersion: LEGAL_CONSENT_VERSION
     };
 
     setCurrentUser(finalUser);
@@ -849,6 +899,9 @@ function NativeApp() {
         setRegPincode(matched.pincode || regPincode);
         setRegPhoto(matched.photo || matched.avatar || '');
         setRegWorkPhotos(sanitizeWorkPhotos(matched.workPhotos));
+        setRegConsentAccepted(Boolean(matched.consentAcceptedAt));
+      } else {
+        setRegConsentAccepted(Boolean(finalUser.consentAcceptedAt));
       }
       setRegSuccessWorker(null);
       setActiveTab('register');
@@ -881,9 +934,11 @@ function NativeApp() {
     setLoginPhone('');
     setLoginEmail('');
     setRegWorkPhotos([]);
-    setLightboxPhotoUri(null);
+    closeLightbox();
     setSelectedAuthRole('customer');
     setRoleConfirmLoading(false);
+    setRoleConsentAccepted(false);
+    setRegConsentAccepted(false);
     setAuthStep('google_sign_in');
     setIsAuthModalOpen(true);
   };
@@ -899,13 +954,24 @@ function NativeApp() {
           text: 'Delete Permanently',
           style: 'destructive',
           onPress: async () => {
+            const matchedWorker = findMatchingWorkerForUser(workers, currentUser);
             const target = {
               email: currentUser.email,
               userId: currentUser.id,
-              workerId: currentUser.workerId,
-              phone: currentUser.phone
+              workerId: currentUser.workerId || matchedWorker?.id,
+              phone: currentUser.phone || matchedWorker?.phone
             };
-            await deleteAccountAndAssociatedData(target).catch(() => {});
+            const report = await deleteAccountAndAssociatedData(target);
+            const deletedWorkerSet = new Set(report.deletedWorkerIds);
+            if (deletedWorkerSet.size > 0) {
+              setWorkers((prev) => {
+                const remaining = prev.filter((w) => !deletedWorkerSet.has(w.id));
+                AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(remaining)).catch(() => {});
+                return remaining;
+              });
+            } else {
+              AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+            }
             await Promise.all([
               AsyncStorage.removeItem(AUTH_STORAGE_KEY).catch(() => {}),
               AsyncStorage.removeItem('quick_karya_user').catch(() => {}),
@@ -913,8 +979,17 @@ function NativeApp() {
               AsyncStorage.removeItem(CALL_HISTORY_ASYNC_KEY).catch(() => {})
             ]);
             clearCallHistory();
+            setActiveTab('home');
             await handleLogout();
-            Alert.alert('Account Deleted', 'Your Quick Karya account and associated data have been permanently deleted.');
+            const workerDeleteFailed = report.errors.some((e) => e.startsWith('delete workers/'));
+            if (workerDeleteFailed) {
+              Alert.alert(
+                'Signed Out',
+                'Your session was cleared, but your listing could not be removed automatically. Please sign in again and retry.'
+              );
+            } else {
+              Alert.alert('Account Deleted', 'Your Quick Karya account and associated data have been permanently deleted.');
+            }
           }
         }
       ]
@@ -1435,9 +1510,14 @@ function NativeApp() {
     let lastBackPressTime = 0;
 
     const backAction = () => {
-      // 0. If Lightbox, Crop Modal, Call Dispatch Modal, Location Modal, or Google Picker is open, close it first
-      if (lightboxPhotoUri) {
-        setLightboxPhotoUri(null);
+      // 0. If Legal Doc Modal, Lightbox, Crop Modal, Call Dispatch Modal, Location Modal, or Google Picker is open, close it first
+      if (legalModalType) {
+        setLegalModalType(null);
+        return true;
+      }
+
+      if (lightboxPhotos.length > 0) {
+        closeLightbox();
         return true;
       }
 
@@ -1545,7 +1625,9 @@ function NativeApp() {
     searchQuery,
     ratingWorker,
     detailWorker,
-    lightboxPhotoUri
+    legalModalType,
+    lightboxPhotos.length,
+    closeLightbox
   ]);
 
   // 2. Request Expo Location for device GPS
@@ -2288,6 +2370,13 @@ function NativeApp() {
       );
       return;
     }
+    if (!regConsentAccepted) {
+      Alert.alert(
+        'Consent Required',
+        'Please agree to the Terms & Conditions and Safety Disclaimer to publish or update your profile.'
+      );
+      return;
+    }
 
     const expNum = parseInt(regExperience, 10) || 1;
     const formattedPhone = `+91 ${cleanPhone.slice(0, 5)} ${cleanPhone.slice(5)}`;
@@ -2332,6 +2421,8 @@ function NativeApp() {
         photo: regPhoto || existing.photo,
         workPhotos: sanitizeWorkPhotos(regWorkPhotos),
         skills: regSubRole ? [regSubRole.trim(), regCategory] : [regCategory],
+        consentAcceptedAt: existing.consentAcceptedAt || new Date().toISOString(),
+        consentVersion: LEGAL_CONSENT_VERSION,
         ...(currentUser?.id ? { userId: currentUser.id } : {}),
         ...(currentUser?.email ? { email: currentUser.email.trim().toLowerCase() } : {})
       } as WorkerProfile;
@@ -2363,6 +2454,8 @@ function NativeApp() {
         photo: regPhoto || undefined,
         workPhotos: sanitizeWorkPhotos(regWorkPhotos),
         emergencyAvailable: regCategory === 'Bike & Car Mechanic / Road Help',
+        consentAcceptedAt: new Date().toISOString(),
+        consentVersion: LEGAL_CONSENT_VERSION,
         ...(currentUser?.id ? { userId: currentUser.id } : {}),
         ...(currentUser?.email ? { email: currentUser.email.trim().toLowerCase() } : {})
       } as WorkerProfile;
@@ -2417,7 +2510,9 @@ function NativeApp() {
           photo: targetWorker.photo,
           workPhotos: targetWorker.workPhotos || [],
           userId: currentUser?.id,
-          email: targetWorker.email || currentUser?.email
+          email: targetWorker.email || currentUser?.email,
+          consentAcceptedAt: targetWorker.consentAcceptedAt,
+          consentVersion: targetWorker.consentVersion
         })
       }).catch((apiErr) => {
         console.warn('Backend API worker registration error:', apiErr);
@@ -2431,7 +2526,9 @@ function NativeApp() {
         name: targetWorker.name,
         role: 'worker',
         workerId: targetWorker.workerId,
-        profilePhoto: targetWorker.photo || currentUser.profilePhoto
+        profilePhoto: targetWorker.photo || currentUser.profilePhoto,
+        consentAcceptedAt: targetWorker.consentAcceptedAt,
+        consentVersion: targetWorker.consentVersion
       };
       setCurrentUser(updatedUser);
       AsyncStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(updatedUser)).catch(() => {});
@@ -2488,6 +2585,9 @@ function NativeApp() {
       setRegPincode(activeWorkerProfile.pincode || regPincode);
       setRegPhoto(activeWorkerProfile.photo || activeWorkerProfile.avatar || '');
       setRegWorkPhotos(sanitizeWorkPhotos(activeWorkerProfile.workPhotos));
+      setRegConsentAccepted(Boolean(activeWorkerProfile.consentAcceptedAt));
+    } else {
+      setRegConsentAccepted(Boolean(currentUser?.consentAcceptedAt));
     }
     setRegSuccessWorker(null);
     setActiveTab('register');
@@ -2528,14 +2628,6 @@ function NativeApp() {
           </View>
         </Modal>
       )}
-
-      {/* TOP DIRECTORY STATUS BAR */}
-      <View style={styles.topEmergencyStrip}>
-        <View style={styles.dotRow}>
-          <View style={styles.greenDot} />
-          <Text style={styles.topStripText}>Free Proximity Contact Directory</Text>
-        </View>
-      </View>
 
       {/* HEADER WITH BRAND & GPS LOCATION */}
       <View style={styles.header}>
@@ -3139,60 +3231,6 @@ function NativeApp() {
                 </Text>
               </View>
 
-              {/* 1. Profile Avatar Photo */}
-              <Text style={styles.inputLabel}>Profile Avatar Photo</Text>
-              {regPhoto ? (
-                <View style={styles.photoPreviewRow}>
-                  <Image source={{ uri: regPhoto }} style={styles.photoPreviewImg} />
-                  <View style={styles.photoPreviewActions}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                      <Ionicons name="checkmark-circle-outline" size={14} color="#059669" />
-                      <Text style={styles.photoAttachedText}>Photo Selected</Text>
-                    </View>
-                    <View style={styles.photoButtonRow}>
-                      <TouchableOpacity
-                        style={styles.photoActionButton}
-                        onPress={() => openCropModalWithUri(regPhoto)}
-                      >
-                        <Ionicons name="crop-outline" size={12} color="#001F3F" />
-                        <Text style={styles.photoActionButtonText}>Crop</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.photoActionButton}
-                        onPress={handlePickFromGallery}
-                      >
-                        <Text style={styles.photoActionButtonText}>Change</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.photoActionRemove}
-                        onPress={() => setRegPhoto('')}
-                      >
-                        <Text style={styles.photoActionRemoveText}>Remove</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                </View>
-              ) : (
-                <View style={styles.photoPickerBox}>
-                  <View style={styles.pickerButtonsRow}>
-                    <TouchableOpacity
-                      style={styles.pickerBtn}
-                      onPress={handlePickFromGallery}
-                    >
-                      <Ionicons name="images-outline" size={15} color="#001F3F" />
-                      <Text style={styles.pickerBtnText}>Choose Gallery</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.pickerBtn}
-                      onPress={handleTakePhoto}
-                    >
-                      <Ionicons name="camera-outline" size={15} color="#001F3F" />
-                      <Text style={styles.pickerBtnText}>Open Camera</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              )}
-
               {/* 2. Full Name */}
               <Text style={styles.inputLabel}>Full Name or Team Name *</Text>
               <TextInput
@@ -3439,77 +3477,48 @@ function NativeApp() {
                 onChangeText={setRegPincode}
               />
 
-              {/* 8. Work Photos / Portfolio Upload */}
-              <View style={styles.workPhotosSectionHeader}>
-                <Text style={styles.inputLabelNoMargin}>
-                  Work Photos / Portfolio ({regWorkPhotos.length}/6)
-                </Text>
-                <Text style={styles.workPhotosSectionSub}>
-                  Showcase completed jobs
+              {/* Legal & Safety Consent Checkbox */}
+              <View style={styles.legalConsentBox}>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  style={styles.legalCheckboxTouch}
+                  onPress={() => setRegConsentAccepted((prev) => !prev)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <View
+                    style={[
+                      styles.legalCheckboxSquare,
+                      regConsentAccepted && styles.legalCheckboxSquareChecked
+                    ]}
+                  >
+                    {regConsentAccepted && <Ionicons name="checkmark" size={12} color="#FFD700" />}
+                  </View>
+                </TouchableOpacity>
+                <Text style={styles.legalConsentText}>
+                  I agree to the{' '}
+                  <Text
+                    style={styles.legalConsentLink}
+                    onPress={() => setLegalModalType('terms')}
+                  >
+                    Terms &amp; Conditions
+                  </Text>{' '}
+                  and{' '}
+                  <Text
+                    style={styles.legalConsentLink}
+                    onPress={() => setLegalModalType('disclaimer')}
+                  >
+                    Safety Disclaimer
+                  </Text>
+                  , and{' '}
+                  <Text
+                    style={styles.legalConsentLink}
+                    onPress={() => setLegalModalType('privacy')}
+                  >
+                    Privacy Policy
+                  </Text>
+                  , and acknowledge that Quick Karya is only a discovery directory with no commission or supervision.
                 </Text>
               </View>
-
-              <View style={styles.workPhotosPickerRow}>
-                <TouchableOpacity
-                  style={styles.pickerBtn}
-                  disabled={savingWorkPhoto}
-                  onPress={() => handlePickWorkPhoto('gallery', 'register')}
-                >
-                  <Ionicons name="images-outline" size={15} color="#001F3F" />
-                  <Text style={styles.pickerBtnText}>Add from Gallery</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.pickerBtn}
-                  disabled={savingWorkPhoto}
-                  onPress={() => handlePickWorkPhoto('camera', 'register')}
-                >
-                  <Ionicons name="camera-outline" size={15} color="#001F3F" />
-                  <Text style={styles.pickerBtnText}>Take Photo</Text>
-                </TouchableOpacity>
-              </View>
-
-              {savingWorkPhoto && (
-                <View style={styles.workPhotoOptimizingBar}>
-                  <ActivityIndicator size="small" color="#FFA500" />
-                  <Text style={styles.workPhotoOptimizingText}>
-                    Optimizing &amp; uploading photo...
-                  </Text>
-                </View>
-              )}
-
-              {regWorkPhotos.length === 0 ? (
-                <View style={styles.workPhotosEmptyBox}>
-                  <Ionicons name="images-outline" size={18} color="#64748b" style={{ marginBottom: 4 }} />
-                  <Text style={styles.workPhotosEmptyText}>
-                    No work photos added yet. Upload photos of your completed work so customers can trust your skill.
-                  </Text>
-                </View>
-              ) : (
-                <View style={styles.workPhotosGrid}>
-                  {regWorkPhotos.map((uri, idx) => (
-                    <View key={`reg-wp-${idx}`} style={styles.workPhotoThumbWrap}>
-                      <TouchableOpacity
-                        activeOpacity={0.85}
-                        onPress={() => setLightboxPhotoUri(uri)}
-                        style={styles.workPhotoThumbTouch}
-                      >
-                        <Image
-                          source={{ uri }}
-                          style={styles.workPhotoThumbImg}
-                          resizeMode="contain"
-                        />
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.workPhotoDeleteBadge}
-                        onPress={() => handleRemoveWorkPhoto(idx, 'register')}
-                        accessibilityLabel="Remove work photo"
-                      >
-                        <Ionicons name="close" size={12} color="#ffffff" />
-                      </TouchableOpacity>
-                    </View>
-                  ))}
-                </View>
-              )}
 
               {/* Submit Button */}
               <TouchableOpacity
@@ -3766,8 +3775,8 @@ function NativeApp() {
               <Ionicons name="chevron-back" size={16} color="#FFD700" />
               <Text style={styles.instaHeaderBackText}>Home</Text>
             </TouchableOpacity>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text style={styles.instaHeaderTitle}>Profile</Text>
+            <Text style={styles.instaHeaderTitle}>Profile</Text>
+            <View style={{ width: 60, alignItems: 'flex-end' }}>
               <TouchableOpacity
                 onPress={() => setActiveTab('settings')}
                 style={styles.profileHeaderSettingsBtn}
@@ -3777,7 +3786,6 @@ function NativeApp() {
                 <Ionicons name="settings-outline" size={17} color="#FFD700" />
               </TouchableOpacity>
             </View>
-            <View style={{ width: 60 }} />
           </View>
           <ScrollView
             style={styles.listContainer}
@@ -3856,7 +3864,7 @@ function NativeApp() {
                 </Text>
                 <View style={styles.profileRoleBadge}>
                   <Text style={styles.profileRoleBadgeText}>
-                    {hasActiveWorkerProfile ? 'Verified Worker' : 'Customer Account'}
+                    {hasActiveWorkerProfile ? 'Registered Worker' : 'Customer Account'}
                   </Text>
                 </View>
               </View>
@@ -3891,12 +3899,7 @@ function NativeApp() {
               </View>
               <View style={styles.profileStatCard}>
                 <Text style={styles.profileStatLabel}>Status</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                  <Ionicons name="shield-checkmark-outline" size={13} color="#059669" />
-                  <Text style={[styles.profileStatVal, { marginTop: 0 }]}>
-                    {currentUser?.authProvider === 'google' || currentUser?.email ? 'Google Verified' : 'Verified Account'}
-                  </Text>
-                </View>
+                <Text style={styles.profileStatVal}>Active Profile</Text>
               </View>
               <View style={styles.profileStatCard}>
                 <Text style={styles.profileStatLabel}>Location</Text>
@@ -3953,7 +3956,7 @@ function NativeApp() {
               />
               <Text style={styles.profileActionBtnText}>
                 {hasActiveWorkerProfile
-                  ? 'Edit Artisan Profile & Work Photos'
+                  ? 'Edit Artisan Profile'
                   : 'Register as Worker / Artisan'}
               </Text>
             </TouchableOpacity>
@@ -4013,7 +4016,7 @@ function NativeApp() {
                       <View key={`prof-wp-${idx}`} style={styles.workPhotoThumbWrap}>
                         <TouchableOpacity
                           activeOpacity={0.85}
-                          onPress={() => setLightboxPhotoUri(uri)}
+                          onPress={() => openLightbox(activeWorkerProfile.workPhotos || [], idx)}
                           style={styles.workPhotoThumbTouch}
                         >
                           <Image
@@ -4587,6 +4590,61 @@ function NativeApp() {
               )}
             </View>
 
+            {/* Helpline (Email-Only Support) */}
+            <View style={styles.settingsCard}>
+              <Text style={styles.settingsSectionTitle}>HELPLINE</Text>
+              <View style={styles.helplineCardInner}>
+                <Text selectable style={styles.helplineEmailText}>
+                  {SUPPORT_EMAIL}
+                </Text>
+                <TouchableOpacity
+                  style={styles.helplineEmailBtn}
+                  onPress={async () => {
+                    try {
+                      await Linking.openURL(SUPPORT_MAILTO_URL);
+                    } catch {
+                      Alert.alert('Email Support', SUPPORT_EMAIL);
+                    }
+                  }}
+                >
+                  <Ionicons name="mail-outline" size={15} color="#FFA500" />
+                  <Text style={styles.helplineEmailBtnText}>Email Support</Text>
+                </TouchableOpacity>
+                <Text style={styles.helplineNoticeText}>
+                  Email us for support or reports. Replies are sent within 1 week (often earlier).
+                </Text>
+              </View>
+            </View>
+
+            {/* Legal & Safety */}
+            <View style={styles.settingsCard}>
+              <Text style={styles.settingsSectionTitle}>LEGAL &amp; SAFETY</Text>
+              <TouchableOpacity
+                style={styles.settingsMenuBtn}
+                onPress={() => setLegalModalType('terms')}
+              >
+                <Ionicons name="document-text-outline" size={15} color="#FFA500" />
+                <Text style={[styles.settingsMenuBtnText, { flex: 1 }]}>Terms &amp; Conditions</Text>
+                <Ionicons name="chevron-forward" size={15} color="#94a3b8" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.settingsMenuBtn, { marginTop: 8 }]}
+                onPress={() => setLegalModalType('disclaimer')}
+              >
+                <Ionicons name="shield-outline" size={15} color="#FFA500" />
+                <Text style={[styles.settingsMenuBtnText, { flex: 1 }]}>Safety Disclaimer</Text>
+                <Ionicons name="chevron-forward" size={15} color="#94a3b8" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.settingsMenuBtn, { marginTop: 8 }]}
+                onPress={() => setLegalModalType('privacy')}
+              >
+                <Ionicons name="lock-closed-outline" size={15} color="#FFA500" />
+                <Text style={[styles.settingsMenuBtnText, { flex: 1 }]}>Privacy Policy</Text>
+                <Ionicons name="chevron-forward" size={15} color="#94a3b8" />
+              </TouchableOpacity>
+            </View>
+
             {/* App Version Info */}
             <View style={styles.settingsAppInfoBox}>
               <Text style={styles.settingsAppInfoTitle}>Quick Karya v3.2.0 (Build 2026.11)</Text>
@@ -5071,6 +5129,49 @@ function NativeApp() {
                   </View>
                 </TouchableOpacity>
 
+                {/* Compact Legal & Safety Consent */}
+                <View style={styles.legalRoleConsentBox}>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    style={styles.legalCheckboxTouch}
+                    onPress={() => setRoleConsentAccepted((prev) => !prev)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <View
+                      style={[
+                        styles.legalCheckboxSquare,
+                        roleConsentAccepted && styles.legalCheckboxSquareChecked
+                      ]}
+                    >
+                      {roleConsentAccepted && <Ionicons name="checkmark" size={12} color="#FFD700" />}
+                    </View>
+                  </TouchableOpacity>
+                  <Text style={styles.legalRoleConsentText}>
+                    I agree to the{' '}
+                    <Text
+                      style={styles.legalConsentLink}
+                      onPress={() => setLegalModalType('terms')}
+                    >
+                      Terms &amp; Conditions
+                    </Text>{' '}
+                    and{' '}
+                    <Text
+                      style={styles.legalConsentLink}
+                      onPress={() => setLegalModalType('disclaimer')}
+                    >
+                      Safety Disclaimer
+                    </Text>
+                    , and{' '}
+                    <Text
+                      style={styles.legalConsentLink}
+                      onPress={() => setLegalModalType('privacy')}
+                    >
+                      Privacy Policy
+                    </Text>{' '}
+                    (discovery directory only, no commission or supervision).
+                  </Text>
+                </View>
+
                 {/* Primary Confirmation Button */}
                 <TouchableOpacity
                   activeOpacity={0.88}
@@ -5175,34 +5276,40 @@ function NativeApp() {
                 <Text style={styles.detailCardTitle}>Artisan Overview</Text>
                 <View style={styles.detailStatsGrid}>
                   <View style={styles.detailStatBox}>
-                    <Text style={styles.detailStatLabel}>Rating</Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                      <Ionicons name="star" size={12} color="#F59E0B" />
-                      <Text style={styles.detailStatValue}>
+                    <Text style={styles.detailStatLabel} numberOfLines={1}>Rating</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                      <Ionicons name="star" size={11} color="#F59E0B" />
+                      <Text style={styles.detailStatValue} numberOfLines={1}>
                         {(detailWorker.rating || 5.0).toFixed(1)}
                       </Text>
                     </View>
                   </View>
                   <View style={styles.detailStatBox}>
-                    <Text style={styles.detailStatLabel}>Experience</Text>
-                    <Text style={styles.detailStatValue}>
+                    <Text style={styles.detailStatLabel} numberOfLines={1}>Experience</Text>
+                    <Text style={styles.detailStatValue} numberOfLines={1}>
                       {detailWorker.experience} Yrs
                     </Text>
                   </View>
                   <View style={styles.detailStatBox}>
-                    <Text style={styles.detailStatLabel}>Status</Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                    <Text style={styles.detailStatLabel} numberOfLines={1}>Status</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, maxWidth: '100%' }}>
                       {(detailWorker.isVerified ?? detailWorker.verified) && (
-                        <Ionicons name="shield-checkmark-outline" size={12} color="#10b981" />
+                        <Ionicons name="shield-checkmark-outline" size={10} color="#10b981" />
                       )}
-                      <Text style={styles.detailStatValue}>
+                      <Text
+                        style={[styles.detailStatValue, { flexShrink: 1 }]}
+                        numberOfLines={1}
+                        ellipsizeMode="tail"
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.75}
+                      >
                         {(detailWorker.isVerified ?? detailWorker.verified) ? 'Verified' : 'Community'}
                       </Text>
                     </View>
                   </View>
                   <View style={styles.detailStatBox}>
-                    <Text style={styles.detailStatLabel}>Total Reviews</Text>
-                    <Text style={styles.detailStatValue}>
+                    <Text style={styles.detailStatLabel} numberOfLines={1}>Total Reviews</Text>
+                    <Text style={styles.detailStatValue} numberOfLines={1}>
                       {detailWorker.reviewCount || 0}
                     </Text>
                   </View>
@@ -5267,7 +5374,7 @@ function NativeApp() {
                       <TouchableOpacity
                         key={`detail-wp-${idx}`}
                         activeOpacity={0.85}
-                        onPress={() => setLightboxPhotoUri(uri)}
+                        onPress={() => openLightbox(activeDetailWorker.workPhotos || [], idx)}
                         style={styles.detailWorkPhotoItem}
                       >
                         <Image
@@ -5365,6 +5472,12 @@ function NativeApp() {
               </View>
             </ScrollView>
 
+            {/* Concise Safety Notice */}
+            <View style={styles.nativeSafetyNoticeBar}>
+              <Ionicons name="shield-outline" size={13} color="#FFA500" style={{ marginTop: 1 }} />
+              <Text style={styles.nativeSafetyNoticeText}>{SAFETY_NOTICE_SHORT}</Text>
+            </View>
+
             {/* Bottom Actions Bar */}
             <View style={styles.detailBottomBar}>
               <TouchableOpacity
@@ -5386,29 +5499,112 @@ function NativeApp() {
         )}
       </Modal>
 
-      {/* FULL-SIZE WORK PHOTO LIGHTBOX MODAL */}
+      {/* FULL-SIZE SWIPEABLE WORK PHOTO LIGHTBOX CAROUSEL */}
       <Modal
-        visible={Boolean(lightboxPhotoUri)}
+        visible={lightboxPhotos.length > 0}
         animationType="fade"
         transparent={true}
-        onRequestClose={() => setLightboxPhotoUri(null)}
+        onRequestClose={closeLightbox}
       >
         <View style={styles.lightboxOverlay}>
-          <TouchableOpacity
-            style={styles.lightboxCloseBtn}
-            onPress={() => setLightboxPhotoUri(null)}
-            activeOpacity={0.85}
+          {/* Top Bar: Counter + Close */}
+          <View style={styles.lightboxTopBar}>
+            <View style={styles.lightboxCounterPill}>
+              <Text style={styles.lightboxCounterText}>
+                {lightboxPhotos.length > 0 ? `${lightboxIndex + 1} / ${lightboxPhotos.length}` : ''}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.lightboxCloseBtn}
+              onPress={closeLightbox}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="close" size={15} color="#001F3F" />
+              <Text style={styles.lightboxCloseText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Horizontal Paging Carousel */}
+          <ScrollView
+            ref={lightboxScrollRef}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            bounces={false}
+            contentOffset={{ x: lightboxIndex * windowWidth, y: 0 }}
+            onMomentumScrollEnd={(e) => {
+              const offsetX = e.nativeEvent.contentOffset.x;
+              if (windowWidth > 0) {
+                const nextIdx = Math.round(offsetX / windowWidth);
+                setLightboxIndex(Math.max(0, Math.min(nextIdx, lightboxPhotos.length - 1)));
+              }
+            }}
+            onScroll={(e) => {
+              if (Platform.OS === 'web' && windowWidth > 0) {
+                const nextIdx = Math.round(e.nativeEvent.contentOffset.x / windowWidth);
+                if (nextIdx !== lightboxIndex && nextIdx >= 0 && nextIdx < lightboxPhotos.length) {
+                  setLightboxIndex(nextIdx);
+                }
+              }
+            }}
+            scrollEventThrottle={16}
+            style={{ width: windowWidth, flex: 1 }}
           >
-            <Ionicons name="close" size={15} color="#001F3F" />
-            <Text style={styles.lightboxCloseText}>Close</Text>
-          </TouchableOpacity>
-          {lightboxPhotoUri ? (
-            <Image
-              source={{ uri: lightboxPhotoUri }}
-              style={styles.lightboxFullImg}
-              resizeMode="contain"
-            />
-          ) : null}
+            {lightboxPhotos.map((uri, idx) => (
+              <TouchableOpacity
+                key={`lb-slide-${idx}`}
+                activeOpacity={1}
+                onPress={closeLightbox}
+                style={[styles.lightboxSlide, { width: windowWidth }]}
+              >
+                <Image
+                  source={{ uri }}
+                  style={styles.lightboxFullImg}
+                  resizeMode="contain"
+                />
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+
+          {/* Desktop / Wide Screen Arrows */}
+          {Platform.OS === 'web' && windowWidth >= 640 && lightboxPhotos.length > 1 && (
+            <>
+              <TouchableOpacity
+                style={[styles.lightboxArrowBtn, { left: 16 }, lightboxIndex === 0 && { opacity: 0.3 }]}
+                disabled={lightboxIndex === 0}
+                onPress={() => goToLightboxSlide(lightboxIndex - 1)}
+              >
+                <Ionicons name="chevron-back" size={22} color="#ffffff" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.lightboxArrowBtn,
+                  { right: 16 },
+                  lightboxIndex >= lightboxPhotos.length - 1 && { opacity: 0.3 }
+                ]}
+                disabled={lightboxIndex >= lightboxPhotos.length - 1}
+                onPress={() => goToLightboxSlide(lightboxIndex + 1)}
+              >
+                <Ionicons name="chevron-forward" size={22} color="#ffffff" />
+              </TouchableOpacity>
+            </>
+          )}
+
+          {/* Pagination Dots */}
+          {lightboxPhotos.length > 1 && (
+            <View style={styles.lightboxDotsRow}>
+              {lightboxPhotos.map((_, idx) => (
+                <TouchableOpacity
+                  key={`lb-dot-${idx}`}
+                  onPress={() => goToLightboxSlide(idx)}
+                  style={[
+                    styles.lightboxDot,
+                    idx === lightboxIndex && styles.lightboxDotActive
+                  ]}
+                />
+              ))}
+            </View>
+          )}
         </View>
       </Modal>
 
@@ -5735,6 +5931,12 @@ function NativeApp() {
                     </View>
                   </View>
 
+                  {/* Concise Safety Notice Before Call */}
+                  <View style={styles.nativeCallSafetyBox}>
+                    <Ionicons name="shield-outline" size={13} color="#FFA500" style={{ marginTop: 1 }} />
+                    <Text style={styles.nativeSafetyNoticeText}>{SAFETY_NOTICE_SHORT}</Text>
+                  </View>
+
                   {/* Primary Call Now Action */}
                   <TouchableOpacity
                     style={styles.nativePrimaryCallBtn}
@@ -6017,6 +6219,85 @@ function NativeApp() {
             </View>
           </View>
         </View>
+      </Modal>
+
+      {/* TERMS & CONDITIONS / SAFETY DISCLAIMER / PRIVACY POLICY MODAL */}
+      <Modal
+        visible={legalModalType !== null}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => setLegalModalType(null)}
+      >
+        <TouchableOpacity
+          activeOpacity={1}
+          style={styles.legalModalOverlay}
+          onPress={() => setLegalModalType(null)}
+        >
+          <TouchableOpacity
+            activeOpacity={1}
+            style={styles.legalModalCard}
+            onPress={() => {}}
+          >
+            <View style={styles.legalModalHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                <Ionicons
+                  name={
+                    legalModalType === 'terms'
+                      ? 'document-text-outline'
+                      : legalModalType === 'privacy'
+                        ? 'lock-closed-outline'
+                        : 'shield-outline'
+                  }
+                  size={17}
+                  color="#FFA500"
+                />
+                <Text style={styles.legalModalTitle} numberOfLines={1}>
+                  {legalModalType === 'terms'
+                    ? 'Terms & Conditions'
+                    : legalModalType === 'privacy'
+                      ? PRIVACY_POLICY_TITLE
+                      : 'Safety Disclaimer'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setLegalModalType(null)}
+                style={styles.legalModalCloseBtn}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons name="close" size={17} color="#FFD700" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.legalModalBody} showsVerticalScrollIndicator={true}>
+              {legalModalType === 'privacy' && (
+                <View style={styles.legalModalSection}>
+                  <Text style={styles.legalModalSectionHeading}>{PRIVACY_POLICY_UPDATED}</Text>
+                  <Text style={styles.legalModalSectionBody}>{PRIVACY_POLICY_SUPPORT_EMAIL}</Text>
+                </View>
+              )}
+              {(legalModalType === 'terms'
+                ? TERMS_SECTIONS
+                : legalModalType === 'privacy'
+                  ? PRIVACY_SECTIONS
+                  : DISCLAIMER_SECTIONS
+              ).map((sec) => (
+                <View key={sec.heading} style={styles.legalModalSection}>
+                  <Text style={styles.legalModalSectionHeading}>{sec.heading}</Text>
+                  <Text style={styles.legalModalSectionBody}>{sec.body}</Text>
+                </View>
+              ))}
+            </ScrollView>
+
+            <View style={styles.legalModalFooter}>
+              <TouchableOpacity
+                style={styles.legalModalDoneBtn}
+                onPress={() => setLegalModalType(null)}
+              >
+                <Text style={styles.legalModalDoneBtnText}>Close</Text>
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </TouchableOpacity>
       </Modal>
     </SafeAreaView>
   </SafeAreaProvider>
@@ -8425,6 +8706,41 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 2
   },
+  helplineCardInner: {
+    backgroundColor: '#fffbeb',
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    borderRadius: 12,
+    padding: 12,
+    gap: 8
+  },
+  helplineEmailText: {
+    color: '#001F3F',
+    fontSize: 12.5,
+    fontWeight: '800'
+  },
+  helplineEmailBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: '#001F3F',
+    borderWidth: 1,
+    borderColor: '#FFA500',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12
+  },
+  helplineEmailBtnText: {
+    color: '#FFD700',
+    fontSize: 12.5,
+    fontWeight: '800'
+  },
+  helplineNoticeText: {
+    color: '#475569',
+    fontSize: 11,
+    lineHeight: 15
+  },
   settingsUserRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -8669,6 +8985,168 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '500',
     textAlign: 'center'
+  },
+  legalConsentBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: '#fffbeb',
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    borderRadius: 12,
+    padding: 10,
+    marginTop: 12,
+    marginBottom: 4
+  },
+  legalRoleConsentBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#fffbeb',
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    borderRadius: 10,
+    padding: 9,
+    marginTop: 4,
+    marginBottom: 8
+  },
+  legalCheckboxTouch: {
+    paddingTop: 1
+  },
+  legalCheckboxSquare: {
+    width: 18,
+    height: 18,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: '#001F3F',
+    backgroundColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  legalCheckboxSquareChecked: {
+    backgroundColor: '#001F3F',
+    borderColor: '#001F3F'
+  },
+  legalConsentText: {
+    flex: 1,
+    fontSize: 11,
+    lineHeight: 16,
+    color: '#001F3F',
+    fontWeight: '500'
+  },
+  legalRoleConsentText: {
+    flex: 1,
+    fontSize: 10.5,
+    lineHeight: 15,
+    color: '#001F3F',
+    fontWeight: '500'
+  },
+  legalConsentLink: {
+    fontWeight: '800',
+    color: '#001F3F',
+    textDecorationLine: 'underline'
+  },
+  nativeSafetyNoticeBar: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 7,
+    backgroundColor: '#001a35',
+    borderTopWidth: 1,
+    borderTopColor: '#0a2e5c',
+    paddingHorizontal: 14,
+    paddingVertical: 8
+  },
+  nativeCallSafetyBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 7,
+    backgroundColor: '#001428',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 165, 0, 0.25)',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 8
+  },
+  nativeSafetyNoticeText: {
+    flex: 1,
+    color: '#cbd5e1',
+    fontSize: 10.5,
+    lineHeight: 14.5
+  },
+  legalModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16
+  },
+  legalModalCard: {
+    width: '100%',
+    maxWidth: 420,
+    maxHeight: '80%',
+    backgroundColor: '#0B192C',
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: '#FFA500',
+    overflow: 'hidden'
+  },
+  legalModalHeader: {
+    backgroundColor: '#001F3F',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 165, 0, 0.3)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
+  },
+  legalModalTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '900'
+  },
+  legalModalCloseBtn: {
+    padding: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.1)'
+  },
+  legalModalBody: {
+    paddingHorizontal: 14,
+    paddingVertical: 12
+  },
+  legalModalSection: {
+    marginBottom: 12
+  },
+  legalModalSectionHeading: {
+    color: '#FFD700',
+    fontSize: 12,
+    fontWeight: '800',
+    marginBottom: 3
+  },
+  legalModalSectionBody: {
+    color: '#cbd5e1',
+    fontSize: 11.5,
+    lineHeight: 16.5
+  },
+  legalModalFooter: {
+    backgroundColor: '#001428',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#0a2e5c'
+  },
+  legalModalDoneBtn: {
+    backgroundColor: '#FFA500',
+    borderRadius: 10,
+    paddingVertical: 9,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  legalModalDoneBtnText: {
+    color: '#001F3F',
+    fontSize: 12,
+    fontWeight: '900'
   },
   authGoogleAvatarPreview: {
     width: 64,
@@ -9069,24 +9547,28 @@ const styles = StyleSheet.create({
   detailStatsGrid: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    gap: 8
+    gap: 5
   },
   detailStatBox: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: '#001F3F',
-    padding: 8,
+    paddingHorizontal: 4,
+    paddingVertical: 8,
     borderRadius: 10,
     alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#0a2e5c'
+    borderColor: '#0a2e5c',
+    overflow: 'hidden'
   },
   detailStatLabel: {
-    fontSize: 10,
+    fontSize: 9,
     color: '#94a3b8',
     marginBottom: 2
   },
   detailStatValue: {
-    fontSize: 12,
+    fontSize: 10.5,
     fontWeight: 'bold',
     color: '#ffffff'
   },
@@ -10724,32 +11206,89 @@ const styles = StyleSheet.create({
   /* FULL-SIZE PHOTO LIGHTBOX */
   lightboxOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 12, 26, 0.95)',
+    backgroundColor: 'rgba(0, 12, 26, 0.96)',
     justifyContent: 'center',
+    alignItems: 'center'
+  },
+  lightboxTopBar: {
+    position: 'absolute',
+    top: 40,
+    left: 16,
+    right: 16,
+    flexDirection: 'row',
     alignItems: 'center',
-    padding: 16
+    justifyContent: 'space-between',
+    zIndex: 20
+  },
+  lightboxCounterPill: {
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16
+  },
+  lightboxCounterText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800'
   },
   lightboxCloseBtn: {
-    position: 'absolute',
-    top: 44,
-    right: 20,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     backgroundColor: '#FFA500',
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 20,
-    zIndex: 10
+    borderRadius: 20
   },
   lightboxCloseText: {
     color: '#001F3F',
     fontSize: 13,
     fontWeight: '900'
   },
+  lightboxSlide: {
+    height: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 16
+  },
   lightboxFullImg: {
     width: '100%',
-    height: '78%',
+    height: '76%',
     borderRadius: 12
+  },
+  lightboxArrowBtn: {
+    position: 'absolute',
+    top: '50%',
+    marginTop: -20,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 20
+  },
+  lightboxDotsRow: {
+    position: 'absolute',
+    bottom: 28,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+    zIndex: 20
+  },
+  lightboxDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.4)'
+  },
+  lightboxDotActive: {
+    width: 18,
+    backgroundColor: '#FFA500'
   }
 });

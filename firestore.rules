@@ -28,6 +28,16 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
+    function isOwnerByEmail(email) {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string
+        && request.auth.token.email.size() > 0
+        && email is string
+        && email.size() > 0
+        && email.lower() == request.auth.token.email.lower();
+    }
+
     function isValidId(id) {
       return id is string
         && id.size() >= 2
@@ -110,7 +120,8 @@ service cloud.firestore {
           'hourlyRate', 'rate', 'phone', 'phoneNormalized', 'city', 'state', 'pincode',
           'latitude', 'longitude', 'verified', 'isVerified', 'available', 'completedJobs',
           'languages', 'skills', 'photo', 'avatar', 'avatarUrl', 'photoUrl', 'workPhotos', 'vehicleType',
-          'fcmToken', 'pushToken', 'userId', 'email', 'emergencyAvailable', 'createdAt', 'updatedAt'
+          'fcmToken', 'pushToken', 'userId', 'email', 'emergencyAvailable',
+          'consentAcceptedAt', 'consentVersion', 'createdAt', 'updatedAt'
         ])
         && data.id == workerId
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
@@ -119,6 +130,8 @@ service cloud.firestore {
         && (!('workerId' in data) || (data.workerId is string && data.workerId.size() <= 32 && !isMockId(data.workerId) && !isPurgedAccountId(data.workerId)))
         && (!('userId' in data) || (data.userId is string && !isPurgedAccountId(data.userId)))
         && (!('email' in data) || (data.email is string && data.email.size() <= 160 && !isMockEmail(data.email)))
+        && (!('consentAcceptedAt' in data) || (data.consentAcceptedAt is string && data.consentAcceptedAt.size() <= 64))
+        && (!('consentVersion' in data) || (data.consentVersion is string && data.consentVersion.size() <= 32))
         && data.category is string && data.category.size() >= 2 && data.category.size() <= 64
         && data.experience is number && data.experience >= 0 && data.experience <= 70
         && data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 20
@@ -160,13 +173,15 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'phone', 'phoneNormalized', 'name', 'email', 'role', 'workerId',
           'profilePhoto', 'avatar', 'authProvider', 'fcmToken', 'pushToken',
-          'verified', 'createdAt', 'updatedAt'
+          'verified', 'consentAcceptedAt', 'consentVersion', 'createdAt', 'updatedAt'
         ])
         && data.id == userId
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && !isMockText(data.name)
         && data.role in ['customer', 'worker']
         && data.verified is bool
+        && (!('consentAcceptedAt' in data) || (data.consentAcceptedAt is string && data.consentAcceptedAt.size() <= 64))
+        && (!('consentVersion' in data) || (data.consentVersion is string && data.consentVersion.size() <= 32))
         && (('phone' in data && data.phone is string && data.phone.size() >= 10 && 'phoneNormalized' in data && isValidPhone10(data.phoneNormalized))
             || ('email' in data && data.email is string && data.email.size() >= 5 && data.email.size() <= 160 && !isMockEmail(data.email) && !isPurgedAccountEmail(data.email)))
         && (!('phone' in data) || ('phoneNormalized' in data && isValidPhone10(data.phoneNormalized)))
@@ -345,7 +360,13 @@ service cloud.firestore {
       allow delete: if isValidId(workerId) && (
         isMockOrInvalidExistingWorker(workerId, existing())
         || isDuplicateExistingWorker(workerId, existing())
-        || (isSignedIn() && (existing().get('userId', '') == request.auth.uid || isAdmin()))
+        || (isSignedIn() && (
+          existing().get('userId', '') == request.auth.uid
+          || existing().get('ownerId', '') == request.auth.uid
+          || existing().get('uid', '') == request.auth.uid
+          || isOwnerByEmail(existing().get('email', ''))
+          || isAdmin()
+        ))
       );
     }
 
@@ -396,7 +417,13 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && (
         isMockOrInvalidExistingUser(userId, existing())
         || isDuplicateExistingUser(userId, existing())
-        || (isSignedIn() && (request.auth.uid == userId || isAdmin()))
+        || (isSignedIn() && (
+          request.auth.uid == userId
+          || existing().get('uid', '') == request.auth.uid
+          || existing().get('ownerId', '') == request.auth.uid
+          || isOwnerByEmail(existing().get('email', ''))
+          || isAdmin()
+        ))
       );
     }
 
@@ -440,7 +467,8 @@ service cloud.firestore {
                     && (!exists(/databases/$(database)/documents/workers/$(existing().workerId))
                         || isPurgedAccountId(existing().get('customerId', ''))
                         || isPurgedAccountId(existing().get('workerId', ''))
-                        || isMockText(existing().get('customerName', '')));
+                        || isMockText(existing().get('customerName', ''))
+                        || (isSignedIn() && (existing().get('customerId', '') == request.auth.uid || isAdmin())));
     }
 
     // Service Requests & Location Sharing
@@ -461,6 +489,7 @@ service cloud.firestore {
       allow delete: if isValidId(requestId) && (
         isPurgedAccountId(existing().get('customerId', ''))
         || isPurgedAccountId(existing().get('workerId', ''))
+        || !exists(/databases/$(database)/documents/workers/$(existing().get('workerId', '')))
         || (isSignedIn() && (existing().get('customerId', '') == request.auth.uid || isAdmin()))
       );
     }
@@ -498,7 +527,15 @@ service cloud.firestore {
                         || isMockText(existing().get('workerName', ''))
                         || isPurgedTestProfileName(existing().get('workerName', ''))
                         || isMockText(existing().get('customerName', ''))
-                        || !isValidPhone10(existing().get('workerPhoneNormalized', '')));
+                        || !isValidPhone10(existing().get('workerPhoneNormalized', ''))
+                        || !exists(/databases/$(database)/documents/workers/$(existing().get('workerId', '')))
+                        || (isSignedIn() && (
+                          existing().get('customerId', '') == request.auth.uid
+                          || existing().get('workerUserId', '') == request.auth.uid
+                          || isOwnerByEmail(existing().get('workerEmail', ''))
+                          || isOwnerByEmail(existing().get('callerEmail', ''))
+                          || isAdmin()
+                        )));
     }
   }
 }

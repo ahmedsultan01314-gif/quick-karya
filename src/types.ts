@@ -98,6 +98,8 @@ export interface WorkerProfile {
   pushToken?: string;
   userId?: string;
   email?: string;
+  consentAcceptedAt?: string;
+  consentVersion?: string;
 }
 
 export interface UserLocation {
@@ -127,6 +129,8 @@ export interface AppUser {
   fcmToken?: string;
   pushToken?: string;
   verified: boolean;
+  consentAcceptedAt?: string;
+  consentVersion?: string;
   createdAt: string;
 }
 

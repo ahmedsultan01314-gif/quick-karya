@@ -3,7 +3,6 @@ import { AppUser, WorkerProfile, WorkerReview } from '../types';
 import { getApiUrl } from '../config';
 import {
   User,
-  ShieldCheck,
   Phone,
   Star,
   Camera,
@@ -23,6 +22,7 @@ import {
 import { PhotoCropModal } from './PhotoCropModal';
 import { compressPortfolioImageFile } from '../utils/imageResize';
 import { sanitizeWorkPhotos, saveWorkerToCloud } from '../firebase';
+import { PortfolioLightbox } from './PortfolioLightbox';
 
 interface ProfileViewProps {
   user: AppUser | null;
@@ -66,7 +66,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const portfolioInputRef = useRef<HTMLInputElement>(null);
   const [savingWorkPhoto, setSavingWorkPhoto] = useState(false);
   const [portfolioError, setPortfolioError] = useState<string | null>(null);
-  const [lightboxPhotoUri, setLightboxPhotoUri] = useState<string | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   // Match worker profile by user ID, phone number, or Worker ID
   useEffect(() => {
@@ -319,22 +319,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* Top Profile Header Bar (No Done Button) */}
       <div className="flex items-center justify-between px-3 py-2.5 bg-[#001933] border border-[#FFA500]/30 rounded-2xl shadow-sm text-white">
         <span className="text-xs font-semibold text-[#FFD700] w-14">Account</span>
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm font-bold text-white tracking-wide">My Profile</h2>
+        <h2 className="text-sm font-bold text-white tracking-wide">My Profile</h2>
+        <div className="w-14 flex justify-end">
           {onOpenSettings && (
             <button
               type="button"
               id="profile-header-settings-btn"
               onClick={onOpenSettings}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#002b54] hover:bg-[#003d7a] border border-[#FFA500]/50 text-amber-300 hover:text-white text-xs font-semibold transition-all active:scale-95 cursor-pointer shadow-xs"
+              className="inline-flex items-center justify-center p-1.5 rounded-full bg-[#002b54] hover:bg-[#003d7a] border border-[#FFA500]/50 text-amber-300 hover:text-white transition-all active:scale-95 cursor-pointer shadow-xs"
               title="Open Settings"
+              aria-label="Settings"
             >
-              <Settings className="w-3.5 h-3.5 text-amber-400" />
-              <span>Settings</span>
+              <Settings className="w-4 h-4 text-amber-400" />
             </button>
           )}
         </div>
-        <div className="w-14" />
       </div>
       {/* Profile Card Header */}
       <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
@@ -409,8 +408,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   >
                     <Edit2 className="w-3.5 h-3.5" />
                   </button>
-                  {user.verified && (
-                    <ShieldCheck className="w-4 h-4 text-[#FFD700] shrink-0" />
+                  {hasActiveWorkerProfile && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-400/20 text-[#FFD700] border border-[#FFA500]/50 text-[10px] font-bold whitespace-nowrap shrink-0">
+                      Registered Worker
+                    </span>
                   )}
                 </div>
               )}
@@ -684,7 +685,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <img
                     src={uri}
                     alt={`Artisan work ${idx + 1}`}
-                    onClick={() => setLightboxPhotoUri(uri)}
+                    onClick={() => setLightboxIndex(idx)}
                     className="w-full h-full object-contain cursor-pointer"
                   />
                   <button
@@ -767,27 +768,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </button>
       </div>
 
-      {/* Full-Size Portfolio Lightbox Overlay */}
-      {lightboxPhotoUri && (
-        <div
-          onClick={() => setLightboxPhotoUri(null)}
-          className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4"
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxPhotoUri(null)}
-            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-          <img
-            src={lightboxPhotoUri}
-            alt="Full size portfolio photo"
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-full max-h-[85vh] rounded-2xl object-contain border border-[#FFA500]/50"
-          />
-        </div>
-      )}
+      {/* Full-Size Swipeable Portfolio Lightbox Carousel */}
+      <PortfolioLightbox
+        photos={portfolioPhotos}
+        initialIndex={lightboxIndex ?? 0}
+        isOpen={lightboxIndex !== null}
+        onClose={() => setLightboxIndex(null)}
+        altPrefix="Artisan work"
+      />
 
       {/* Interactive Photo Crop & Adjustment Tool Modal */}
       <PhotoCropModal

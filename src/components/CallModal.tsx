@@ -26,6 +26,7 @@ import { formatDistance } from '../utils/geo';
 import { formatWorkerPricing, isLateNightNow } from '../utils/pricing';
 import { triggerCallWorkerNotification } from '../utils/notifications';
 import { addCallRecord } from '../utils/callHistory';
+import { SAFETY_NOTICE_SHORT } from '../data/legal';
 
 interface CallModalProps {
   worker: WorkerProfile | null;
@@ -742,6 +743,14 @@ export const CallModal: React.FC<CallModalProps> = ({
             </div>
           </div>
 
+          {/* Concise Safety Notice Before Direct Call */}
+          <div className="px-3 py-2 rounded-xl bg-[#001428] border border-amber-400/25 flex items-start gap-2">
+            <ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-[10.5px] text-slate-300 leading-snug">
+              {SAFETY_NOTICE_SHORT}
+            </p>
+          </div>
+
           {/* Primary Action: Direct Call Button */}
           <button
             id="direct-call-action-btn"
@@ -800,10 +809,7 @@ export const CallModal: React.FC<CallModalProps> = ({
             </button>
           </div>
 
-          {/* Safety Disclaimer */}
-          <p className="text-[10px] text-slate-400 text-center leading-relaxed">
-            Quick Karya verified service. Locations are shared directly with the artisan to ensure fast pickup and accurate route dispatch.
-          </p>
+          {/* Safety note shown above Call button */}
         </div>
       </div>
     </div>

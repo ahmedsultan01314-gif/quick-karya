@@ -14,8 +14,6 @@ import {
   Briefcase,
   ShieldCheck,
   ArrowRight,
-  Camera,
-  Upload,
   X,
   ChevronDown,
   AlertCircle,
@@ -23,17 +21,13 @@ import {
   Navigation,
   Loader2,
   Check,
-  Crop,
-  Image as ImageIcon,
-  Plus,
-  Trash2,
   Pencil
 } from 'lucide-react';
 import { triggerRegistrationNotification } from '../utils/notifications';
-import { PhotoCropModal } from './PhotoCropModal';
-import { compressPortfolioImageFile } from '../utils/imageResize';
 import { sanitizeWorkPhotos, saveWorkerToCloud } from '../firebase';
 import { getVehicleTypeForDriverSubRole, normalizeDriverSubRole } from '../utils/pricing';
+import { LegalDocType, LEGAL_CONSENT_VERSION } from '../data/legal';
+import { LegalDocumentModal } from './LegalDocumentModal';
 
 interface RegisterWorkerProps {
   userLocation: UserLocation;
@@ -72,10 +66,11 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
   const [workPhotos, setWorkPhotos] = useState<string[]>(() =>
     sanitizeWorkPhotos(existingWorker?.workPhotos)
   );
-  const [portfolioUploading, setPortfolioUploading] = useState(false);
-  const [lightboxPhotoUri, setLightboxPhotoUri] = useState<string | null>(null);
   const [isAllCategoriesOpen, setIsAllCategoriesOpen] = useState(false);
-  const [isDragging, setIsDragging] = useState(false);
+  const [consentAccepted, setConsentAccepted] = useState<boolean>(
+    Boolean(existingWorker?.consentAcceptedAt)
+  );
+  const [legalDocOpen, setLegalDocOpen] = useState<LegalDocType | null>(null);
 
   // Sync form when switching to Edit Artisan mode or from authenticated user session
   useEffect(() => {
@@ -92,6 +87,7 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
       if (existingWorker.pincode) setPincode(existingWorker.pincode);
       setPhoto(existingWorker.photo || existingWorker.avatar || '');
       setWorkPhotos(sanitizeWorkPhotos(existingWorker.workPhotos));
+      setConsentAccepted(Boolean(existingWorker.consentAcceptedAt));
       return;
     }
     try {
@@ -179,94 +175,10 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
     );
   };
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const portfolioInputRef = useRef<HTMLInputElement>(null);
   const categoryScrollRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successWorker, setSuccessWorker] = useState<WorkerProfile | null>(null);
-
-  const [isCropModalOpen, setIsCropModalOpen] = useState(false);
-  const [cropModalSrc, setCropModalSrc] = useState<string | null>(null);
-
-  const handleWorkPhotosChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files: File[] = e.target.files ? Array.from(e.target.files) : [];
-    e.target.value = '';
-    if (files.length === 0) return;
-
-    const remainingSlots = 6 - workPhotos.length;
-    if (remainingSlots <= 0) {
-      setError('You can upload up to 6 work portfolio photos.');
-      return;
-    }
-
-    setPortfolioUploading(true);
-    setError(null);
-    try {
-      const nextPhotos = [...workPhotos];
-      for (const file of files.slice(0, remainingSlots)) {
-        const usedChars = nextPhotos.reduce((sum, p) => sum + p.length, 0);
-        const slotsLeft = Math.max(1, 6 - nextPhotos.length);
-        const remainingBudget = 740000 - usedChars;
-        if (remainingBudget < 25000) break;
-        const fairShare = Math.floor(remainingBudget / slotsLeft);
-        const targetMaxChars = Math.min(
-          185000,
-          Math.max(40000, usedChars < 370000 ? 185000 : fairShare)
-        );
-        const compressed = await compressPortfolioImageFile(file, 1080, 0.78, targetMaxChars);
-        if (compressed.length <= 200000 && usedChars + compressed.length <= 750000) {
-          nextPhotos.push(compressed);
-        }
-      }
-      setWorkPhotos(nextPhotos);
-    } catch (err: any) {
-      setError(err?.message || 'Could not process selected work photo.');
-    } finally {
-      setPortfolioUploading(false);
-    }
-  };
-
-  const handleRemoveWorkPhoto = (index: number) => {
-    setWorkPhotos((prev) => prev.filter((_, idx) => idx !== index));
-  };
-
-  // Image processing: open interactive crop and adjustment modal
-  const processImageFile = (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      setError('Please select a valid image file (JPG, PNG, WebP).');
-      return;
-    }
-    if (file.size > 8 * 1024 * 1024) {
-      setError('Image file is too large. Please select a photo under 8MB.');
-      return;
-    }
-    setError(null);
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const dataUrl = event.target?.result as string;
-      setCropModalSrc(dataUrl);
-      setIsCropModalOpen(true);
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      processImageFile(file);
-    }
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) {
-      processImageFile(file);
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -297,6 +209,11 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
     const expNum = parseInt(experience, 10);
     if (isNaN(expNum) || expNum < 0 || expNum > 60) {
       setError('Please enter valid experience in years (0 to 60).');
+      return;
+    }
+
+    if (!consentAccepted) {
+      setError('Please agree to the Terms & Conditions and Safety Disclaimer to continue.');
       return;
     }
 
@@ -346,7 +263,9 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
         fcmToken: existingWorker?.fcmToken,
         userId: currentUserId,
         email: existingWorker?.email || currentUserEmail,
-        workerId: existingWorker?.workerId || currentWorkerId
+        workerId: existingWorker?.workerId || currentWorkerId,
+        consentAcceptedAt: existingWorker?.consentAcceptedAt || new Date().toISOString(),
+        consentVersion: LEGAL_CONSENT_VERSION
       };
 
       const res = await fetch(getApiUrl('/api/workers'), {
@@ -378,6 +297,8 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
           u.role = 'worker';
           u.workerId = data.worker.workerId;
           if (data.worker.photo) u.profilePhoto = data.worker.photo;
+          u.consentAcceptedAt = savedWorker.consentAcceptedAt;
+          u.consentVersion = savedWorker.consentVersion;
           localStorage.setItem('quick_karya_user', JSON.stringify(u));
         }
       } catch {}
@@ -546,104 +467,6 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
         onSubmit={handleSubmit}
         className="bg-white rounded-2xl p-4 border border-gray-200 shadow-xs space-y-4"
       >
-        {/* Profile Photo Upload Field */}
-        <div>
-          <label className="block text-xs font-bold text-gray-700 mb-1.5 flex items-center justify-between">
-            <span className="flex items-center gap-1.5">
-              <Camera className="w-3.5 h-3.5 text-[#FFA500]" />
-              Profile Photo
-            </span>
-            <span className="text-[11px] font-normal text-[#001F3F]">
-              Verified badge booster
-            </span>
-          </label>
-
-          <input
-            ref={fileInputRef}
-            id="reg-input-photo-file"
-            type="file"
-            accept="image/*"
-            onChange={handleFileChange}
-            className="hidden"
-          />
-
-          {photo ? (
-            <div className="flex items-center gap-3.5 p-3 rounded-xl border border-amber-300 bg-amber-50/50">
-              <img
-                src={photo}
-                alt="Selected profile preview"
-                referrerPolicy="no-referrer"
-                className="w-16 h-16 rounded-xl object-cover border-2 border-[#FFA500] shadow-xs shrink-0"
-              />
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-1 text-[#001F3F] text-xs font-bold">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#FFA500]" />
-                  Photo Attached
-                </div>
-                <p className="text-[11px] text-gray-500 truncate mt-0.5">
-                  Ready to display on your worker card
-                </p>
-                <div className="flex items-center gap-2 mt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (photo) {
-                        setCropModalSrc(photo);
-                        setIsCropModalOpen(true);
-                      }
-                    }}
-                    className="text-[11px] font-bold text-amber-700 hover:text-amber-800 flex items-center gap-0.5 cursor-pointer"
-                  >
-                    <Crop className="w-3 h-3 text-[#FFA500]" /> Crop & Adjust
-                  </button>
-                  <span className="text-gray-300">•</span>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="text-[11px] font-semibold text-[#001F3F] hover:text-[#001F3F] underline cursor-pointer"
-                  >
-                    Change
-                  </button>
-                  <span className="text-gray-300">•</span>
-                  <button
-                    type="button"
-                    onClick={() => setPhoto('')}
-                    className="text-[11px] font-semibold text-red-600 hover:text-red-700 flex items-center gap-0.5 cursor-pointer"
-                  >
-                    <X className="w-3 h-3" /> Remove
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
-              className={`p-4 rounded-xl border-2 border-dashed transition-all text-center cursor-pointer flex flex-col items-center justify-center ${
-                isDragging
-                  ? 'border-[#FFA500] bg-amber-50'
-                  : 'border-gray-300 hover:border-[#FFA500] hover:bg-amber-50/30'
-              }`}
-            >
-              <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center text-[#001F3F] mb-2">
-                <Upload className="w-5 h-5" />
-              </div>
-              <p className="text-xs font-bold text-gray-800">
-                Click or drag &amp; drop to upload profile photo
-              </p>
-              <p className="text-[11px] text-gray-400 mt-0.5">
-                JPG, PNG, WebP (or fallback initial badge will be used)
-              </p>
-
-            </div>
-          )}
-        </div>
-
         {/* Full Name */}
         <div>
           <label className="block text-xs font-bold text-gray-700 mb-1">
@@ -1026,86 +849,73 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
           />
         </div>
 
-        {/* Work Photos / Portfolio Upload Section */}
-        <div className="pt-2 border-t border-gray-100 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
-              <ImageIcon className="w-3.5 h-3.5 text-[#FFA500]" />
-              <span>Work Photos / Portfolio ({workPhotos.length}/6)</span>
-            </label>
-            <button
-              type="button"
-              disabled={portfolioUploading || workPhotos.length >= 6}
-              onClick={() => portfolioInputRef.current?.click()}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#001F3F] hover:bg-[#002d5c] text-[#FFD700] text-[11px] font-bold cursor-pointer disabled:opacity-50"
-            >
-              {portfolioUploading ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : (
-                <Plus className="w-3 h-3" />
-              )}
-              <span>{portfolioUploading ? 'Optimizing...' : 'Add Work Photos'}</span>
-            </button>
-          </div>
-
-          {portfolioUploading && (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-xs font-semibold text-[#001F3F]">
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FFA500] shrink-0" />
-              <span>Optimizing &amp; uploading photo...</span>
-            </div>
-          )}
-
-          <input
-            ref={portfolioInputRef}
-            id="reg-input-work-photos"
-            type="file"
-            accept="image/*"
-            multiple
-            onChange={handleWorkPhotosChange}
-            className="hidden"
-          />
-
-          {workPhotos.length === 0 ? (
-            <div
-              onClick={() => portfolioInputRef.current?.click()}
-              className="p-4 rounded-xl border border-dashed border-gray-300 bg-gray-50/70 text-center cursor-pointer hover:border-[#FFA500] hover:bg-amber-50/30 transition-all"
-            >
-              <p className="text-xs font-semibold text-gray-600">
-                No work photos added yet
-              </p>
-              <p className="text-[11px] text-gray-400 mt-0.5">
-                Upload photos of completed work so customers can view your craft before calling.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-3 gap-2">
-              {workPhotos.map((uri, idx) => (
-                <div
-                  key={`${uri.slice(0, 24)}-${idx}`}
-                  className="relative aspect-[4/3] rounded-xl overflow-hidden border border-amber-300 bg-[#001933] group"
-                >
-                  <img
-                    src={uri}
-                    alt={`Work sample ${idx + 1}`}
-                    onClick={() => setLightboxPhotoUri(uri)}
-                    className="w-full h-full object-contain cursor-pointer"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveWorkPhoto(idx)}
-                    className="absolute top-1 right-1 p-1 rounded-full bg-black/70 hover:bg-red-600 text-white cursor-pointer shadow-xs"
-                    title="Remove photo"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
+        {/* Legal & Safety Consent Checkbox */}
+        <div
+          className={`p-3 rounded-xl border transition-colors ${
+            error && error.includes('Terms & Conditions') && !consentAccepted
+              ? 'bg-red-50/70 border-red-300'
+              : 'bg-amber-50/60 border-amber-200/80'
+          }`}
+        >
+          <label className="flex items-start gap-2.5 cursor-pointer select-none">
+            <input
+              id="worker-consent-checkbox"
+              type="checkbox"
+              checked={consentAccepted}
+              onChange={(e) => {
+                setConsentAccepted(e.target.checked);
+                if (e.target.checked && error?.includes('Terms & Conditions')) {
+                  setError(null);
+                }
+              }}
+              className="mt-0.5 w-4 h-4 rounded border-[#001F3F]/40 accent-[#001F3F] shrink-0 cursor-pointer"
+            />
+            <span className="text-[11px] leading-snug text-[#001F3F]/90 font-medium">
+              I agree to the{' '}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setLegalDocOpen('terms');
+                }}
+                className="font-bold text-[#001F3F] underline decoration-[#FFA500] underline-offset-2 hover:text-[#003366] cursor-pointer"
+              >
+                Terms &amp; Conditions
+              </button>{' '}
+              and{' '}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setLegalDocOpen('disclaimer');
+                }}
+                className="font-bold text-[#001F3F] underline decoration-[#FFA500] underline-offset-2 hover:text-[#003366] cursor-pointer"
+              >
+                Safety Disclaimer
+              </button>
+              , and{' '}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setLegalDocOpen('privacy');
+                }}
+                className="font-bold text-[#001F3F] underline decoration-[#FFA500] underline-offset-2 hover:text-[#003366] cursor-pointer"
+              >
+                Privacy Policy
+              </button>
+              , and acknowledge that Quick Karya is only a discovery directory with no commission or supervision.
+            </span>
+          </label>
+          {error && error.includes('Terms & Conditions') && !consentAccepted && (
+            <p className="mt-1.5 pl-6 text-[10.5px] font-bold text-red-700">
+              {error}
+            </p>
           )}
         </div>
 
         {/* Submit Button */}
-        <div className="pt-2">
+        <div className="pt-1">
           <button
             id="submit-worker-btn"
             type="submit"
@@ -1123,28 +933,6 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
           </button>
         </div>
       </form>
-
-      {/* Lightbox Preview Modal */}
-      {lightboxPhotoUri && (
-        <div
-          onClick={() => setLightboxPhotoUri(null)}
-          className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4"
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxPhotoUri(null)}
-            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-          <img
-            src={lightboxPhotoUri}
-            alt="Work sample preview"
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-full max-h-[85vh] rounded-2xl object-contain border border-[#FFA500]/50"
-          />
-        </div>
-      )}
 
       {/* All Service Categories Modal Sheet */}
       {isAllCategoriesOpen && (
@@ -1222,20 +1010,7 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
         </div>
       )}
 
-      {/* Interactive Photo Crop & Adjustment Tool Modal */}
-      <PhotoCropModal
-        isOpen={isCropModalOpen}
-        imageSrc={cropModalSrc}
-        onClose={() => {
-          setIsCropModalOpen(false);
-          setCropModalSrc(null);
-        }}
-        onCropComplete={(croppedBase64) => {
-          setPhoto(croppedBase64);
-          setIsCropModalOpen(false);
-          setCropModalSrc(null);
-        }}
-      />
+      <LegalDocumentModal docType={legalDocOpen} onClose={() => setLegalDocOpen(null)} />
     </div>
   );
 };

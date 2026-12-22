@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { WorkerProfile, WorkerReview } from '../types';
 import { Star, Phone, MapPin, Briefcase, ShieldCheck, X, MessageSquare, Image as ImageIcon, ArrowRight } from 'lucide-react';
 import { fetchReviewsForWorker, sanitizeWorkPhotos } from '../firebase';
+import { PortfolioLightbox } from './PortfolioLightbox';
+import { SAFETY_NOTICE_SHORT } from '../data/legal';
 
 interface WorkerDetailModalProps {
   worker: WorkerProfile | null;
@@ -20,7 +22,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
 }) => {
   const [reviews, setReviews] = useState<WorkerReview[]>([]);
   const [loadingReviews, setLoadingReviews] = useState<boolean>(false);
-  const [lightboxPhotoUri, setLightboxPhotoUri] = useState<string | null>(null);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   useEffect(() => {
     if (isOpen && worker) {
@@ -30,9 +32,9 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         .catch(() => setReviews([]))
         .finally(() => setLoadingReviews(false));
     } else {
-      setLightboxPhotoUri(null);
+      setLightboxIndex(null);
     }
-  }, [isOpen, worker]);
+  }, [isOpen, worker?.id]);
 
   if (!isOpen || !worker) return null;
 
@@ -191,7 +193,7 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
                   <button
                     key={`${uri.slice(0, 24)}-${idx}`}
                     type="button"
-                    onClick={() => setLightboxPhotoUri(uri)}
+                    onClick={() => setLightboxIndex(idx)}
                     className="aspect-[4/3] rounded-xl overflow-hidden border border-[#FFA500]/50 bg-[#001428] hover:border-[#FFD700] transition-all cursor-pointer group"
                     title="View full-size photo"
                   >
@@ -280,6 +282,14 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
           </div>
         </div>
 
+        {/* Concise Safety Notice */}
+        <div className="px-4 py-2 bg-[#001a35] border-t border-[#0a2e5c] flex items-start gap-2">
+          <ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+          <p className="text-[10.5px] leading-snug text-slate-300">
+            {SAFETY_NOTICE_SHORT}
+          </p>
+        </div>
+
         {/* Bottom Actions Bar */}
         <div className="p-4 bg-[#001428] border-t border-[#0a2e5c] flex items-center gap-2">
           <button
@@ -302,29 +312,14 @@ export const WorkerDetailModal: React.FC<WorkerDetailModalProps> = ({
         </div>
       </div>
 
-      {/* Full-Size Portfolio Lightbox Overlay */}
-      {lightboxPhotoUri && (
-        <div
-          id="portfolio-lightbox-overlay"
-          onClick={() => setLightboxPhotoUri(null)}
-          className="fixed inset-0 z-[60] bg-black/95 flex items-center justify-center p-4"
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxPhotoUri(null)}
-            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white cursor-pointer"
-            aria-label="Close full-size image"
-          >
-            <X className="w-5 h-5" />
-          </button>
-          <img
-            src={lightboxPhotoUri}
-            alt="Full size artisan work photo"
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-full max-h-[85vh] rounded-2xl object-contain border border-[#FFA500]/50 shadow-2xl"
-          />
-        </div>
-      )}
+      {/* Full-Size Swipeable Portfolio Lightbox Carousel */}
+      <PortfolioLightbox
+        photos={portfolioPhotos}
+        initialIndex={lightboxIndex ?? 0}
+        isOpen={lightboxIndex !== null}
+        onClose={() => setLightboxIndex(null)}
+        altPrefix={`${worker.name} work sample`}
+      />
     </div>
   );
 };

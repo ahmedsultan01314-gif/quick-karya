@@ -28,6 +28,7 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   updateProfile,
+  deleteUser,
   type Auth
 } from 'firebase/auth';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -129,6 +130,17 @@ function isPermissionDeniedError(err: unknown): boolean {
     code === 'permission-denied' ||
     msg.includes('Missing or insufficient permissions') ||
     msg.includes('PERMISSION_DENIED')
+  );
+}
+
+export function isQuotaExceededError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const code = (err as any)?.code || '';
+  return (
+    code === 'resource-exhausted' ||
+    msg.includes('Quota limit exceeded') ||
+    msg.includes('Quota exceeded') ||
+    msg.includes('RESOURCE_EXHAUSTED')
   );
 }
 
@@ -408,6 +420,18 @@ export function cleanAndDeduplicateWorkers(rawList: WorkerProfile[]): WorkerProf
 
   for (const w of rawList) {
     if (!w) continue;
+    const raw = w as any;
+    const statusLower = String(raw.status || '').trim().toLowerCase();
+    if (
+      raw.deleted === true ||
+      raw.isDeleted === true ||
+      raw.active === false ||
+      raw.isActive === false ||
+      statusLower === 'deleted' ||
+      statusLower === 'inactive'
+    ) {
+      continue;
+    }
     const validation = validateGenuineWorker(w);
     if (!validation.valid) continue;
 
@@ -977,7 +1001,11 @@ export interface CleanupReport {
 
 let activeCleanupPromise: Promise<CleanupReport> | null = null;
 let lastCleanupTimestamp = 0;
-const CLEANUP_COOLDOWN_MS = 30_000;
+const CLEANUP_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const CLEANUP_STORAGE_KEY = 'quick_karya_last_cleanup_ts';
+const REVIEWS_CACHE_TTL_MS = 5 * 60 * 1000;
+const reviewsCache = new Map<string, { data: WorkerReview[]; fetchedAt: number }>();
+let quotaBackoffUntil = 0;
 
 function getUserCanonicalScore(u: Record<string, any>): number {
   let score = 0;
@@ -997,20 +1025,35 @@ export function purgeLocalStorageArtifacts(extraTarget?: {
   email?: string;
   userId?: string;
   workerId?: string;
+  phone?: string;
 }): number {
   let cleanedCount = 0;
   const targetEmail = (extraTarget?.email || '').trim().toLowerCase();
   const targetUserId = (extraTarget?.userId || '').trim();
   const targetWorkerId = (extraTarget?.workerId || '').trim();
+  const targetPhone10 = normalizePhone10(extraTarget?.phone);
   const matchesExtraTarget = (obj: any): boolean => {
     if (!obj || typeof obj !== 'object') return false;
-    const objEmail = String(obj.email || '').trim().toLowerCase();
+    const objEmail = String(obj.email || obj.workerEmail || obj.callerEmail || '').trim().toLowerCase();
     if (targetEmail && objEmail === targetEmail) return true;
-    if (targetUserId && (obj.id === targetUserId || obj.uid === targetUserId || obj.userId === targetUserId || obj.callerId === targetUserId || obj.customerId === targetUserId)) {
+    if (
+      targetUserId &&
+      (obj.id === targetUserId ||
+        obj.uid === targetUserId ||
+        obj.ownerId === targetUserId ||
+        obj.userId === targetUserId ||
+        obj.workerUserId === targetUserId ||
+        obj.callerId === targetUserId ||
+        obj.customerId === targetUserId)
+    ) {
       return true;
     }
     if (targetWorkerId && (obj.workerId === targetWorkerId || obj.id === targetWorkerId)) {
       return true;
+    }
+    if (targetPhone10) {
+      const objPhone = normalizePhone10(obj.phoneNormalized || obj.phone || obj.workerPhoneNormalized || obj.workerPhone);
+      if (objPhone && objPhone === targetPhone10) return true;
     }
     return false;
   };
@@ -1178,11 +1221,24 @@ export async function enforceFirestoreSecurityAndCleanup(options?: { force?: boo
   if (!db) return emptyReport;
 
   const now = Date.now();
+  if (!options?.force && now < quotaBackoffUntil) {
+    return emptyReport;
+  }
   if (!options?.force && activeCleanupPromise) {
     return activeCleanupPromise;
   }
-  if (!options?.force && now - lastCleanupTimestamp < CLEANUP_COOLDOWN_MS) {
-    return emptyReport;
+  if (!options?.force) {
+    let persistedTs = lastCleanupTimestamp;
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(CLEANUP_STORAGE_KEY) : null;
+      if (raw) {
+        const parsed = parseInt(raw, 10);
+        if (Number.isFinite(parsed) && parsed > persistedTs) persistedTs = parsed;
+      }
+    } catch {}
+    if (now - persistedTs < CLEANUP_COOLDOWN_MS) {
+      return emptyReport;
+    }
   }
 
   const run = async (): Promise<CleanupReport> => {
@@ -1554,6 +1610,11 @@ export async function enforceFirestoreSecurityAndCleanup(options?: { force?: boo
     }
 
     lastCleanupTimestamp = Date.now();
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(CLEANUP_STORAGE_KEY, String(lastCleanupTimestamp));
+      }
+    } catch {}
     return report;
   };
 
@@ -1565,38 +1626,14 @@ export async function enforceFirestoreSecurityAndCleanup(options?: { force?: boo
 }
 
 /**
- * Automatically run connection check & database integrity cleanup on DB initialization.
+ * Lightweight connection check (does NOT run full-collection scans on startup to protect daily read quota).
  */
 export function initializeDatabaseSecurity(): void {
   if (!db) return;
-  testConnection()
-    .then((connected) => {
-      if (connected) {
-        return enforceFirestoreSecurityAndCleanup();
-      }
-      return undefined;
-    })
-    .then((report) => {
-      if (!report) return;
-      const totalDeleted =
-        report.deletedMockOrInvalidWorkers.length +
-        report.deletedDuplicateWorkers.length +
-        report.deletedMockOrInvalidUsers.length +
-        report.deletedDuplicateUsers.length +
-        report.deletedMockCallLogs.length +
-        report.deletedMockReviews.length;
-      if (totalDeleted > 0) {
-        console.info(
-          `[Quick Karya Firestore Security] Cleaned ${totalDeleted} invalid/mock/duplicate record(s). Retained ${report.workersRetained} unique genuine worker(s).`
-        );
-      }
-    })
-    .catch((err) => {
-      console.warn('Database initialization cleanup skipped safely:', err?.message || err);
-    });
+  testConnection().catch((err) => {
+    console.warn('Database connection check skipped safely:', err?.message || err);
+  });
 }
-
-initializeDatabaseSecurity();
 
 /**
  * Save worker profile to Cloud Firestore with strict validation & duplicate phone blocking
@@ -1638,27 +1675,8 @@ export async function saveWorkerToCloud(worker: WorkerProfile): Promise<void> {
     }
   }
 
-  // Fallback full-collection check for legacy documents without phoneNormalized
-  try {
-    const allSnap = await getDocs(collection(db, WORKERS_COLLECTION));
-    for (const existingDoc of allSnap.docs) {
-      if (existingDoc.id !== worker.id) {
-        const existingPhone10 = normalizePhone10((existingDoc.data() as any)?.phone);
-        if (existingPhone10 && existingPhone10 === phone10) {
-          throw new Error(
-            `Duplicate phone number blocked: +91 ${phone10} is already registered to another Quick Karya artisan.`
-          );
-        }
-      }
-    }
-  } catch (err: any) {
-    if (err?.message?.includes('Duplicate phone number blocked')) {
-      throw err;
-    }
-    if (isPermissionDeniedError(err)) {
-      handleFirestoreError(err, OperationType.LIST, WORKERS_COLLECTION);
-    }
-  }
+  // Phone uniqueness is enforced via the indexed phoneNormalized query above and phoneRegistry lock rules.
+  // Removed redundant full-collection scan to protect daily Firestore read quota.
 
   const workerDocRef = doc(db, WORKERS_COLLECTION, worker.id);
   const phoneRegistryRef = doc(db, PHONE_REGISTRY_COLLECTION, phone10);
@@ -1705,6 +1723,12 @@ export async function saveWorkerToCloud(worker: WorkerProfile): Promise<void> {
   if (worker.fcmToken) cleanData.fcmToken = worker.fcmToken;
   if (worker.pushToken) cleanData.pushToken = worker.pushToken;
   if ((worker as any).userId) cleanData.userId = (worker as any).userId;
+  if (typeof worker.consentAcceptedAt === 'string' && worker.consentAcceptedAt.trim()) {
+    cleanData.consentAcceptedAt = worker.consentAcceptedAt.trim().slice(0, 64);
+  }
+  if (typeof worker.consentVersion === 'string' && worker.consentVersion.trim()) {
+    cleanData.consentVersion = worker.consentVersion.trim().slice(0, 32);
+  }
   if (typeof (worker as any).email === 'string' && (worker as any).email.trim()) {
     const cleanEmail = (worker as any).email.trim().toLowerCase().slice(0, 160);
     if (!isMockOrTestProfile({ email: cleanEmail })) {
@@ -1781,7 +1805,7 @@ export async function deleteWorkerFromCloud(workerId: string): Promise<void> {
 export async function fetchWorkersFromCloud(): Promise<WorkerProfile[]> {
   if (!db) return [];
   try {
-    const workersRef = collection(db, WORKERS_COLLECTION);
+    const workersRef = query(collection(db, WORKERS_COLLECTION), limit(100));
     const snapshot = await getDocs(workersRef);
     const list: WorkerProfile[] = [];
     snapshot.forEach((docSnap) => {
@@ -1805,6 +1829,11 @@ export async function fetchWorkersFromCloud(): Promise<WorkerProfile[]> {
     if (isPermissionDeniedError(err)) {
       handleFirestoreError(err, OperationType.LIST, WORKERS_COLLECTION);
     }
+    if (isQuotaExceededError(err)) {
+      quotaBackoffUntil = Date.now() + 60_000;
+      console.info('Firestore daily read quota reached while fetching workers. Using cached/local list.');
+      return [];
+    }
     console.warn('Could not fetch workers from Cloud Firestore:', err);
     return [];
   }
@@ -1821,8 +1850,11 @@ export function subscribeWorkersFromCloud(
     if (onError) onError(new Error('Cloud Firestore is unavailable'));
     return () => {};
   }
+  if (Date.now() < quotaBackoffUntil) {
+    return () => {};
+  }
   try {
-    const workersRef = collection(db, WORKERS_COLLECTION);
+    const workersRef = query(collection(db, WORKERS_COLLECTION), limit(100));
     return onSnapshot(
       workersRef,
       (snapshot) => {
@@ -1853,6 +1885,11 @@ export function subscribeWorkersFromCloud(
             if (onError) onError(wrappedErr);
             return;
           }
+        }
+        if (isQuotaExceededError(err)) {
+          quotaBackoffUntil = Date.now() + 60_000;
+          if (onError) onError(err);
+          return;
         }
         console.warn('Firestore subscription error:', err);
         if (onError) onError(err);
@@ -1992,13 +2029,20 @@ function buildCallLogQueries(logsRef: ReturnType<typeof collection>, params: Sha
 }
 
 export async function fetchUserCallLogsFromCloud(params: SharedCallLogQueryParams): Promise<CallLogRecord[]> {
-  if (!db) return [];
+  if (!db || Date.now() < quotaBackoffUntil) return [];
   try {
     const logsRef = collection(db, CALL_LOGS_COLLECTION);
     const queries = buildCallLogQueries(logsRef, params);
     if (queries.length === 0) return [];
 
-    const snapshots = await Promise.all(queries.map((item) => getDocs(item.q).catch(() => null)));
+    const snapshots = await Promise.all(
+      queries.map((item) =>
+        getDocs(item.q).catch((err) => {
+          if (isQuotaExceededError(err)) quotaBackoffUntil = Date.now() + 60_000;
+          return null;
+        })
+      )
+    );
     const merged = new Map<string, CallLogRecord>();
     snapshots.forEach((snap) => {
       if (!snap) return;
@@ -2009,11 +2053,14 @@ export async function fetchUserCallLogsFromCloud(params: SharedCallLogQueryParam
         }
       });
     });
-
     return Array.from(merged.values())
       .sort((a, b) => new Date(b.createdAt || b.timestamp).getTime() - new Date(a.createdAt || a.timestamp).getTime())
       .slice(0, 50);
   } catch (err) {
+    if (isQuotaExceededError(err)) {
+      quotaBackoffUntil = Date.now() + 60_000;
+      return [];
+    }
     console.warn('Could not fetch shared call logs from Cloud Firestore:', err);
     return [];
   }
@@ -2023,7 +2070,7 @@ export function subscribeUserCallLogsFromCloud(
   params: SharedCallLogQueryParams,
   onUpdate: (logs: CallLogRecord[]) => void
 ) {
-  if (!db) {
+  if (!db || Date.now() < quotaBackoffUntil) {
     onUpdate([]);
     return () => {};
   }
@@ -2070,6 +2117,10 @@ export function subscribeUserCallLogsFromCloud(
           emitMerged();
         },
         (err) => {
+          if (isQuotaExceededError(err)) {
+            quotaBackoffUntil = Date.now() + 60_000;
+            return;
+          }
           console.warn(`Shared call logs subscription error (${item.key}):`, err);
         }
       );
@@ -2176,7 +2227,7 @@ export async function saveUserToCloud(user: AppUser): Promise<void> {
 }
 
 export async function fetchUserFromCloud(userId: string): Promise<AppUser | null> {
-  if (!db) return null;
+  if (!db || Date.now() < quotaBackoffUntil) return null;
   try {
     const userRef = doc(db, USERS_COLLECTION, userId);
     const snap = await getDoc(userRef);
@@ -2187,15 +2238,19 @@ export async function fetchUserFromCloud(userId: string): Promise<AppUser | null
     if (isPermissionDeniedError(err)) {
       handleFirestoreError(err, OperationType.GET, `${USERS_COLLECTION}/${userId}`);
     }
+    if (isQuotaExceededError(err)) {
+      quotaBackoffUntil = Date.now() + 60_000;
+      return null;
+    }
     console.warn('Could not fetch user from Cloud Firestore:', err);
   }
   return null;
 }
 
 export async function fetchUsersFromCloud(): Promise<AppUser[]> {
-  if (!db) return [];
+  if (!db || Date.now() < quotaBackoffUntil) return [];
   try {
-    const snap = await getDocs(collection(db, USERS_COLLECTION));
+    const snap = await getDocs(query(collection(db, USERS_COLLECTION), limit(100)));
     const users: AppUser[] = [];
     snap.forEach((docSnap) => {
       const data = docSnap.data() as AppUser;
@@ -2205,6 +2260,10 @@ export async function fetchUsersFromCloud(): Promise<AppUser[]> {
     });
     return users;
   } catch (err) {
+    if (isQuotaExceededError(err)) {
+      quotaBackoffUntil = Date.now() + 60_000;
+      return [];
+    }
     console.warn('Could not fetch users from Cloud Firestore:', err);
     return [];
   }
@@ -2213,9 +2272,9 @@ export async function fetchUsersFromCloud(): Promise<AppUser[]> {
 export async function fetchGoogleAccountsFromCloud(): Promise<
   Array<{ uid: string; name: string; email: string; photoUrl?: string }>
 > {
-  if (!db) return [];
+  if (!db || Date.now() < quotaBackoffUntil) return [];
   try {
-    const q = query(collection(db, USERS_COLLECTION), where('authProvider', '==', 'google'));
+    const q = query(collection(db, USERS_COLLECTION), where('authProvider', '==', 'google'), limit(50));
     const snap = await getDocs(q);
     const seenEmails = new Set<string>();
     const results: Array<{ uid: string; name: string; email: string; photoUrl?: string }> = [];
@@ -2266,13 +2325,15 @@ export interface AccountDeletionReport {
   deletedNotificationIds: string[];
   releasedPhoneLocks: string[];
   localItemsCleaned: number;
+  deletedAuthUser: boolean;
+  requiresRecentLogin: boolean;
   signedOutAuth: boolean;
   errors: string[];
 }
 
 /**
  * Reusable Account & Associated Data Deletion Utility:
- * Permanently removes a user account (matched by email, userId, workerId, or phone)
+ * Permanently removes a user account (matched by email, userId, ownerId, uid, workerId, or phone)
  * along with linked worker profiles, call logs, reviews, service requests,
  * worker notifications, phone registry locks, and local cached session artifacts.
  */
@@ -2287,10 +2348,21 @@ export async function deleteAccountAndAssociatedData(target: {
   const cleanWorkerId = (target.workerId || '').trim();
   const cleanPhone10 = normalizePhone10(target.phone);
 
+  const authUser = auth?.currentUser ?? null;
+  const authEmailLower = (authUser?.email || '').trim().toLowerCase();
+  const authUid = authUser?.uid || '';
+  const authMatchesTarget = Boolean(
+    authUser &&
+      ((cleanEmail && authEmailLower === cleanEmail) ||
+        (cleanUserId && authUid === cleanUserId) ||
+        (!cleanEmail && !cleanUserId && !cleanWorkerId && !cleanPhone10))
+  );
+  const effectiveEmail = cleanEmail || (authMatchesTarget ? authEmailLower : '');
+
   const report: AccountDeletionReport = {
     executedAt: new Date().toISOString(),
     target: {
-      ...(cleanEmail ? { email: cleanEmail } : {}),
+      ...(effectiveEmail ? { email: effectiveEmail } : {}),
       ...(cleanUserId ? { userId: cleanUserId } : {}),
       ...(cleanWorkerId ? { workerId: cleanWorkerId } : {}),
       ...(cleanPhone10 ? { phone: cleanPhone10 } : {})
@@ -2303,83 +2375,83 @@ export async function deleteAccountAndAssociatedData(target: {
     deletedNotificationIds: [],
     releasedPhoneLocks: [],
     localItemsCleaned: 0,
+    deletedAuthUser: false,
+    requiresRecentLogin: false,
     signedOutAuth: false,
     errors: []
   };
 
   const matchedUserIds = new Set<string>(cleanUserId ? [cleanUserId] : []);
+  if (authMatchesTarget && authUid) {
+    matchedUserIds.add(authUid);
+  }
   const matchedWorkerIds = new Set<string>(cleanWorkerId ? [cleanWorkerId] : []);
   const matchedPhones10 = new Set<string>(cleanPhone10 ? [cleanPhone10] : []);
+  const matchedUserDocIds = new Set<string>();
 
   if (db) {
     const activeDb = db;
 
-    // 1. Find & delete matching /users records
+    // 1. Scan /users first to gather all linked userId, ownerId, uid, workerId, and phone references
     try {
       const usersSnap = await getDocs(collection(activeDb, USERS_COLLECTION));
       for (const docSnap of usersSnap.docs) {
         const d = docSnap.data() as Record<string, any>;
         const docEmail = typeof d.email === 'string' ? d.email.trim().toLowerCase() : '';
         const docPhone10 = normalizePhone10(d.phoneNormalized || d.phone);
+        const docIdField = String(d.id || '');
+        const docUidField = String(d.uid || '');
+        const docOwnerIdField = String(d.ownerId || '');
+        const docWorkerCode = String(d.workerId || '');
         const matches =
-          (cleanEmail && docEmail === cleanEmail) ||
-          (cleanUserId && (docSnap.id === cleanUserId || d.id === cleanUserId)) ||
-          (cleanWorkerId && d.workerId === cleanWorkerId) ||
+          (effectiveEmail && docEmail === effectiveEmail) ||
+          matchedUserIds.has(docSnap.id) ||
+          (docIdField && matchedUserIds.has(docIdField)) ||
+          (docUidField && matchedUserIds.has(docUidField)) ||
+          (docOwnerIdField && matchedUserIds.has(docOwnerIdField)) ||
+          (docWorkerCode && matchedWorkerIds.has(docWorkerCode)) ||
           (cleanPhone10 && docPhone10 === cleanPhone10);
 
         if (matches) {
+          matchedUserDocIds.add(docSnap.id);
           matchedUserIds.add(docSnap.id);
-          if (d.id) matchedUserIds.add(String(d.id));
-          if (d.workerId) matchedWorkerIds.add(String(d.workerId));
+          if (docIdField) matchedUserIds.add(docIdField);
+          if (docUidField) matchedUserIds.add(docUidField);
+          if (docOwnerIdField) matchedUserIds.add(docOwnerIdField);
+          if (docWorkerCode) matchedWorkerIds.add(docWorkerCode);
           if (isGenuinePhone10(docPhone10)) matchedPhones10.add(docPhone10);
-
-          try {
-            await deleteDoc(doc(activeDb, USERS_COLLECTION, docSnap.id));
-            report.deletedUserIds.push(docSnap.id);
-          } catch (err: any) {
-            report.errors.push(`delete users/${docSnap.id}: ${err?.message || String(err)}`);
-          }
         }
       }
     } catch (err: any) {
       report.errors.push(`scan users error: ${err?.message || String(err)}`);
     }
 
-    // 2. Clean matching /userPhoneRegistry locks
-    for (const phone10 of matchedPhones10) {
-      if (!isGenuinePhone10(phone10)) continue;
-      try {
-        const regRef = doc(activeDb, USER_PHONE_REGISTRY_COLLECTION, phone10);
-        const regSnap = await getDoc(regRef);
-        if (regSnap.exists()) {
-          const ownerId = String(regSnap.data()?.userDocId || '');
-          if (!ownerId || matchedUserIds.has(ownerId)) {
-            await deleteDoc(regRef);
-            report.releasedPhoneLocks.push(`userPhoneRegistry/${phone10}`);
-          }
-        }
-      } catch (err: any) {
-        report.errors.push(`userPhoneRegistry/${phone10}: ${err?.message || String(err)}`);
-      }
-    }
-
-    // 3. Find & delete matching /workers records
+    // 2. Find & delete matching /workers records BEFORE Auth sign-out / deleteUser
     try {
       const workersSnap = await getDocs(collection(activeDb, WORKERS_COLLECTION));
       for (const docSnap of workersSnap.docs) {
         const d = docSnap.data() as Record<string, any>;
+        const docEmail = typeof d.email === 'string' ? d.email.trim().toLowerCase() : '';
         const docPhone10 = normalizePhone10(d.phoneNormalized || d.phone);
         const docUserId = String(d.userId || '');
+        const docOwnerId = String(d.ownerId || '');
+        const docUid = String(d.uid || '');
         const docWorkerCode = String(d.workerId || '');
         const matches =
           matchedWorkerIds.has(docSnap.id) ||
           (docWorkerCode && matchedWorkerIds.has(docWorkerCode)) ||
           (docUserId && matchedUserIds.has(docUserId)) ||
+          (docOwnerId && matchedUserIds.has(docOwnerId)) ||
+          (docUid && matchedUserIds.has(docUid)) ||
+          (effectiveEmail && docEmail === effectiveEmail) ||
           (docPhone10 && matchedPhones10.has(docPhone10));
 
         if (matches) {
           matchedWorkerIds.add(docSnap.id);
           if (docWorkerCode) matchedWorkerIds.add(docWorkerCode);
+          if (docUserId) matchedUserIds.add(docUserId);
+          if (docOwnerId) matchedUserIds.add(docOwnerId);
+          if (docUid) matchedUserIds.add(docUid);
           if (isGenuinePhone10(docPhone10)) matchedPhones10.add(docPhone10);
 
           try {
@@ -2394,7 +2466,17 @@ export async function deleteAccountAndAssociatedData(target: {
       report.errors.push(`scan workers error: ${err?.message || String(err)}`);
     }
 
-    // 4. Clean matching /phoneRegistry locks
+    // 3. Delete matched /users records
+    for (const userDocId of matchedUserDocIds) {
+      try {
+        await deleteDoc(doc(activeDb, USERS_COLLECTION, userDocId));
+        report.deletedUserIds.push(userDocId);
+      } catch (err: any) {
+        report.errors.push(`delete users/${userDocId}: ${err?.message || String(err)}`);
+      }
+    }
+
+    // 4. Release matching /phoneRegistry and /userPhoneRegistry locks (after workers/users are deleted)
     for (const phone10 of matchedPhones10) {
       if (!isGenuinePhone10(phone10)) continue;
       try {
@@ -2410,6 +2492,20 @@ export async function deleteAccountAndAssociatedData(target: {
       } catch (err: any) {
         report.errors.push(`phoneRegistry/${phone10}: ${err?.message || String(err)}`);
       }
+
+      try {
+        const userRegRef = doc(activeDb, USER_PHONE_REGISTRY_COLLECTION, phone10);
+        const userRegSnap = await getDoc(userRegRef);
+        if (userRegSnap.exists()) {
+          const ownerId = String(userRegSnap.data()?.userDocId || '');
+          if (!ownerId || matchedUserIds.has(ownerId)) {
+            await deleteDoc(userRegRef);
+            report.releasedPhoneLocks.push(`userPhoneRegistry/${phone10}`);
+          }
+        }
+      } catch (err: any) {
+        report.errors.push(`userPhoneRegistry/${phone10}: ${err?.message || String(err)}`);
+      }
     }
 
     // 5. Delete associated /callLogs
@@ -2419,7 +2515,21 @@ export async function deleteAccountAndAssociatedData(target: {
         const d = docSnap.data() as Record<string, any>;
         const callerId = String(d.callerId || '');
         const wId = String(d.workerId || '');
-        if ((callerId && matchedUserIds.has(callerId)) || (wId && matchedWorkerIds.has(wId))) {
+        const workerUserId = String(d.workerUserId || '');
+        const workerCode = String(d.workerCode || '');
+        const callerEmail = typeof d.callerEmail === 'string' ? d.callerEmail.trim().toLowerCase() : '';
+        const workerEmail = typeof d.workerEmail === 'string' ? d.workerEmail.trim().toLowerCase() : '';
+        const callerPhone10 = normalizePhone10(d.callerPhoneNormalized || d.callerPhone);
+        const workerPhone10 = normalizePhone10(d.workerPhoneNormalized || d.workerPhone);
+        const matches =
+          (callerId && matchedUserIds.has(callerId)) ||
+          (wId && matchedWorkerIds.has(wId)) ||
+          (workerUserId && matchedUserIds.has(workerUserId)) ||
+          (workerCode && matchedWorkerIds.has(workerCode)) ||
+          (effectiveEmail && (callerEmail === effectiveEmail || workerEmail === effectiveEmail)) ||
+          (callerPhone10 && matchedPhones10.has(callerPhone10)) ||
+          (workerPhone10 && matchedPhones10.has(workerPhone10));
+        if (matches) {
           await deleteDoc(doc(activeDb, CALL_LOGS_COLLECTION, docSnap.id))
             .then(() => report.deletedCallLogIds.push(docSnap.id))
             .catch((err: any) => report.errors.push(`delete callLogs/${docSnap.id}: ${err?.message || err}`));
@@ -2470,7 +2580,19 @@ export async function deleteAccountAndAssociatedData(target: {
         const d = docSnap.data() as Record<string, any>;
         const customerId = String(d.customerId || '');
         const wId = String(d.workerId || '');
-        if ((customerId && matchedUserIds.has(customerId)) || (wId && matchedWorkerIds.has(wId))) {
+        const workerUserId = String(d.workerUserId || '');
+        const workerCode = String(d.workerCode || '');
+        const workerEmail = typeof d.workerEmail === 'string' ? d.workerEmail.trim().toLowerCase() : '';
+        const callerEmail = typeof d.callerEmail === 'string' ? d.callerEmail.trim().toLowerCase() : '';
+        const workerPhone10 = normalizePhone10(d.workerPhoneNormalized || d.workerPhone);
+        const matches =
+          (customerId && matchedUserIds.has(customerId)) ||
+          (wId && matchedWorkerIds.has(wId)) ||
+          (workerUserId && matchedUserIds.has(workerUserId)) ||
+          (workerCode && matchedWorkerIds.has(workerCode)) ||
+          (effectiveEmail && (workerEmail === effectiveEmail || callerEmail === effectiveEmail)) ||
+          (workerPhone10 && matchedPhones10.has(workerPhone10));
+        if (matches) {
           await deleteDoc(doc(activeDb, WORKER_NOTIFICATIONS_COLLECTION, docSnap.id))
             .then(() => report.deletedNotificationIds.push(docSnap.id))
             .catch((err: any) => report.errors.push(`delete workerNotifications/${docSnap.id}: ${err?.message || err}`));
@@ -2483,28 +2605,34 @@ export async function deleteAccountAndAssociatedData(target: {
 
   // 9. Clean local storage cache entries matching target or purged accounts
   report.localItemsCleaned = purgeLocalStorageArtifacts({
-    email: cleanEmail || undefined,
+    email: effectiveEmail || undefined,
     userId: cleanUserId || undefined,
-    workerId: cleanWorkerId || undefined
+    workerId: cleanWorkerId || undefined,
+    phone: cleanPhone10 || undefined
   });
 
-  // 10. Clear Firebase Auth persisted user if matching
+  // 10. Delete Firebase Auth user (handling auth/requires-recent-login cleanly) and sign out
   if (auth?.currentUser) {
-    const authEmail = (auth.currentUser.email || '').trim().toLowerCase();
-    const authUid = auth.currentUser.uid;
+    const currentAuthUser = auth.currentUser;
+    const currentAuthEmail = (currentAuthUser.email || '').trim().toLowerCase();
+    const currentAuthUid = currentAuthUser.uid;
     if (
-      (cleanEmail && authEmail === cleanEmail) ||
-      (cleanUserId && authUid === cleanUserId) ||
-      matchedUserIds.has(authUid) ||
-      isPurgedAccountProfile({ uid: authUid, email: authEmail })
+      (effectiveEmail && currentAuthEmail === effectiveEmail) ||
+      (cleanUserId && currentAuthUid === cleanUserId) ||
+      matchedUserIds.has(currentAuthUid) ||
+      isPurgedAccountProfile({ uid: currentAuthUid, email: currentAuthEmail })
     ) {
       try {
-        await auth.currentUser.delete().catch(async () => {
-          await firebaseSignOut(auth!);
-        });
+        await deleteUser(currentAuthUser);
+        report.deletedAuthUser = true;
+      } catch (err: any) {
+        if (err?.code === 'auth/requires-recent-login') {
+          report.requiresRecentLogin = true;
+        } else {
+          report.errors.push(`delete auth user: ${err?.message || String(err)}`);
+        }
+      } finally {
         await firebaseSignOut(auth).catch(() => {});
-        report.signedOutAuth = true;
-      } catch {
         report.signedOutAuth = true;
       }
     }
@@ -2538,6 +2666,7 @@ export async function saveReviewToCloud(
       newRating = Number(((currentRating * currentCount + review.rating) / newCount).toFixed(1));
       await setDoc(workerRef, { rating: newRating, reviewCount: newCount }, { merge: true });
     }
+    reviewsCache.delete(review.workerId);
     return { newRating, newCount };
   } catch (err) {
     if (isPermissionDeniedError(err)) {
@@ -2548,22 +2677,35 @@ export async function saveReviewToCloud(
 }
 
 export async function fetchReviewsForWorker(workerId: string): Promise<WorkerReview[]> {
-  if (!db) return [];
+  if (!db || !workerId) return [];
+  const cached = reviewsCache.get(workerId);
+  if (cached && Date.now() - cached.fetchedAt < REVIEWS_CACHE_TTL_MS) {
+    return cached.data;
+  }
+  if (Date.now() < quotaBackoffUntil) {
+    return cached?.data || [];
+  }
   try {
     const reviewsRef = collection(db, REVIEWS_COLLECTION);
-    const q = query(reviewsRef, where('workerId', '==', workerId));
+    const q = query(reviewsRef, where('workerId', '==', workerId), limit(25));
     const snap = await getDocs(q);
     const list: WorkerReview[] = [];
     snap.forEach((d) => {
       list.push(d.data() as WorkerReview);
     });
-    return list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const sorted = list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    reviewsCache.set(workerId, { data: sorted, fetchedAt: Date.now() });
+    return sorted;
   } catch (err) {
     if (isPermissionDeniedError(err)) {
       handleFirestoreError(err, OperationType.LIST, REVIEWS_COLLECTION);
     }
+    if (isQuotaExceededError(err)) {
+      quotaBackoffUntil = Date.now() + 60_000;
+      return cached?.data || [];
+    }
     console.warn('Could not fetch reviews from Cloud Firestore:', err);
-    return [];
+    return cached?.data || [];
   }
 }
 
@@ -2584,11 +2726,11 @@ export async function saveServiceRequestToCloud(req: ServiceRequest): Promise<vo
 }
 
 export async function fetchUserRequests(userId: string, isWorker: boolean): Promise<ServiceRequest[]> {
-  if (!db) return [];
+  if (!db || Date.now() < quotaBackoffUntil) return [];
   try {
     const requestsRef = collection(db, SERVICE_REQUESTS_COLLECTION);
     const field = isWorker ? 'workerId' : 'customerId';
-    const q = query(requestsRef, where(field, '==', userId));
+    const q = query(requestsRef, where(field, '==', userId), limit(25));
     const snap = await getDocs(q);
     const list: ServiceRequest[] = [];
     snap.forEach((d) => {
@@ -2598,6 +2740,10 @@ export async function fetchUserRequests(userId: string, isWorker: boolean): Prom
   } catch (err) {
     if (isPermissionDeniedError(err)) {
       handleFirestoreError(err, OperationType.LIST, SERVICE_REQUESTS_COLLECTION);
+    }
+    if (isQuotaExceededError(err)) {
+      quotaBackoffUntil = Date.now() + 60_000;
+      return [];
     }
     console.warn('Could not fetch user requests from Cloud Firestore:', err);
     return [];
@@ -2703,6 +2849,7 @@ export function subscribeWorkerNotificationsFromCloud(
 
   if (
     !db ||
+    Date.now() < quotaBackoffUntil ||
     (!isGenuinePhone10(phone10) &&
       candidateIds.length === 0 &&
       !cleanWorkerUserId &&
@@ -2746,6 +2893,10 @@ export function subscribeWorkerNotificationsFromCloud(
           emitMerged();
         },
         (err) => {
+          if (isQuotaExceededError(err)) {
+            quotaBackoffUntil = Date.now() + 60_000;
+            return;
+          }
           console.warn(`Worker notifications subscription error (${key}):`, err);
         }
       );

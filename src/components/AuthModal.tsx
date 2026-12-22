@@ -26,6 +26,8 @@ import {
   isPurgedAccountProfile,
   isMockOrTestProfile
 } from '../firebase';
+import { LegalDocType, LEGAL_CONSENT_VERSION } from '../data/legal';
+import { LegalDocumentModal } from './LegalDocumentModal';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -47,6 +49,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [consentAccepted, setConsentAccepted] = useState(false);
+  const [legalDocOpen, setLegalDocOpen] = useState<LegalDocType | null>(null);
 
   // Dual auth states
   const [showEmailForm, setShowEmailForm] = useState(false);
@@ -99,6 +103,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       setVerifiedUser(appUser);
       setSelectedRole('customer');
+      setConsentAccepted(false);
       setStep('role_selection');
       setError(null);
     } catch (err: any) {
@@ -145,6 +150,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       setVerifiedUser(appUser);
       setSelectedRole('customer');
+      setConsentAccepted(false);
       setStep('role_selection');
       setError(null);
     } catch (err: any) {
@@ -157,12 +163,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // 2. Confirm Role Selection
   const handleConfirmRole = async () => {
     if (!verifiedUser) return;
+    if (!consentAccepted) {
+      setError('Please agree to the Terms & Conditions and Safety Disclaimer to continue.');
+      return;
+    }
+    setError(null);
     setLoading(true);
+    const consentTimestamp = verifiedUser.consentAcceptedAt || new Date().toISOString();
 
     try {
       const updatedUser: AppUser = {
         ...verifiedUser,
-        role: selectedRole
+        role: selectedRole,
+        consentAcceptedAt: consentTimestamp,
+        consentVersion: LEGAL_CONSENT_VERSION
       };
 
       // Persist directly to Cloud Firestore and localStorage
@@ -174,7 +188,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onClose();
     } catch {
       // Fallback save locally
-      const fallbackUser: AppUser = { ...verifiedUser, role: selectedRole };
+      const fallbackUser: AppUser = {
+        ...verifiedUser,
+        role: selectedRole,
+        consentAcceptedAt: consentTimestamp,
+        consentVersion: LEGAL_CONSENT_VERSION
+      };
       try {
         localStorage.setItem('quick_karya_user', JSON.stringify(fallbackUser));
       } catch {}
@@ -536,6 +555,57 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </button>
               </div>
 
+              <label className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 cursor-pointer select-none">
+                <input
+                  id="auth-consent-checkbox"
+                  type="checkbox"
+                  checked={consentAccepted}
+                  onChange={(e) => {
+                    setConsentAccepted(e.target.checked);
+                    if (e.target.checked && error?.includes('Terms & Conditions')) {
+                      setError(null);
+                    }
+                  }}
+                  className="mt-0.5 w-3.5 h-3.5 rounded accent-[#001F3F] shrink-0 cursor-pointer"
+                />
+                <span className="text-[10.5px] leading-snug text-[#001F3F]/90 font-medium">
+                  I agree to the{' '}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setLegalDocOpen('terms');
+                    }}
+                    className="font-bold text-[#001F3F] underline decoration-[#FFA500] underline-offset-2 cursor-pointer"
+                  >
+                    Terms &amp; Conditions
+                  </button>{' '}
+                  and{' '}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setLegalDocOpen('disclaimer');
+                    }}
+                    className="font-bold text-[#001F3F] underline decoration-[#FFA500] underline-offset-2 cursor-pointer"
+                  >
+                    Safety Disclaimer
+                  </button>
+                  , and{' '}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setLegalDocOpen('privacy');
+                    }}
+                    className="font-bold text-[#001F3F] underline decoration-[#FFA500] underline-offset-2 cursor-pointer"
+                  >
+                    Privacy Policy
+                  </button>{' '}
+                  (discovery directory only, no commission or supervision).
+                </span>
+              </label>
+
               <button
                 type="button"
                 id="btn-confirm-role-continue"
@@ -549,12 +619,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           )}
 
-          {/* Privacy Footnote */}
+          {/* Directory Footnote */}
           <p className="text-[10px] text-gray-400 text-center leading-relaxed pt-1">
-            Protected by Quick Karya Caller ID privacy masking. 100% free proximity connection.
+            Independent local discovery directory. Direct calling with zero commission.
           </p>
         </div>
       </div>
+      <LegalDocumentModal docType={legalDocOpen} onClose={() => setLegalDocOpen(null)} />
     </div>
   );
 };

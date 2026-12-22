@@ -1268,7 +1268,9 @@ app.post('/api/workers', async (req, res) => {
     subRole,
     vehicleType,
     userId,
-    email
+    email,
+    consentAcceptedAt,
+    consentVersion
   } = req.body;
 
   const cleanWorkerEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -1373,6 +1375,12 @@ app.post('/api/workers', async (req, res) => {
     if (cleanWorkerEmail) {
       existingWorker.email = cleanWorkerEmail;
     }
+    if (typeof consentAcceptedAt === 'string' && consentAcceptedAt.trim()) {
+      existingWorker.consentAcceptedAt = consentAcceptedAt.trim().slice(0, 64);
+    }
+    if (typeof consentVersion === 'string' && consentVersion.trim()) {
+      existingWorker.consentVersion = consentVersion.trim().slice(0, 32);
+    }
 
     try {
       await saveWorkerToCloud(existingWorker);
@@ -1431,6 +1439,12 @@ app.post('/api/workers', async (req, res) => {
   };
   if (userId) {
     newWorker.userId = userId;
+  }
+  if (typeof consentAcceptedAt === 'string' && consentAcceptedAt.trim()) {
+    newWorker.consentAcceptedAt = consentAcceptedAt.trim().slice(0, 64);
+  }
+  if (typeof consentVersion === 'string' && consentVersion.trim()) {
+    newWorker.consentVersion = consentVersion.trim().slice(0, 32);
   }
   if (cleanWorkerEmail) {
     newWorker.email = cleanWorkerEmail;

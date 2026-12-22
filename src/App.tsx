@@ -29,7 +29,6 @@ import {
   subscribeWorkersFromCloud,
   cleanAndDeduplicateWorkers,
   purgeLocalStorageArtifacts,
-  enforceFirestoreSecurityAndCleanup,
   deleteAccountAndAssociatedData,
   isMockOrTestProfile,
   isPurgedAccountProfile,
@@ -65,7 +64,6 @@ export default function App() {
   useEffect(() => {
     setupNotifications().catch(() => {});
     purgeLocalStorageArtifacts();
-    enforceFirestoreSecurityAndCleanup().catch(() => {});
 
     let restoredValidSession = false;
     try {
@@ -223,13 +221,13 @@ export default function App() {
 
   // Subscribe to Cloud Firestore for live real-time synchronization
   useEffect(() => {
-    const unsubscribe = subscribeWorkersFromCloud(() => {
-      fetchWorkers();
+    const unsubscribe = subscribeWorkersFromCloud((cloudWorkers) => {
+      setWorkers(cleanAndDeduplicateWorkers(cloudWorkers));
     });
     return () => {
       if (typeof unsubscribe === 'function') unsubscribe();
     };
-  }, [fetchWorkers]);
+  }, []);
 
   const backfilledWorkerIdentityRef = useRef<string | null>(null);
 
@@ -380,16 +378,26 @@ export default function App() {
 
   const handleDeleteAccount = async () => {
     if (!currentUser) return;
-    await deleteAccountAndAssociatedData({
+    const matchedWorker = findMatchingWorkerForUser(workers, currentUser);
+    const report = await deleteAccountAndAssociatedData({
       email: currentUser.email,
       userId: currentUser.id,
-      workerId: currentUser.workerId,
-      phone: currentUser.phone
-    }).catch(() => {});
+      workerId: currentUser.workerId || matchedWorker?.id,
+      phone: currentUser.phone || matchedWorker?.phone
+    });
+    if (report.deletedWorkerIds.length > 0) {
+      const deletedSet = new Set(report.deletedWorkerIds);
+      setWorkers((prev) => prev.filter((w) => !deletedSet.has(w.id)));
+    }
     await signOutUser().catch(() => {});
     try {
       localStorage.removeItem('quick_karya_user');
       localStorage.removeItem('@quickkarya_user_session_v1');
+      localStorage.removeItem('@quickkarya_saved_google_accounts_v1');
+      localStorage.removeItem('quick_karya_workers');
+      localStorage.removeItem('@quickkarya_workers_v3');
+      localStorage.removeItem('quickkarya_call_history_v1');
+      localStorage.removeItem('@quickkarya_call_history_v1');
     } catch {}
     setCurrentUser(null);
     setActiveTab('home');
