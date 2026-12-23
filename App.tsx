@@ -49,6 +49,7 @@ import {
   TERMS_SECTIONS,
   DISCLAIMER_SECTIONS,
   PRIVACY_POLICY_TITLE,
+  PRIVACY_POLICY_SUBTITLE,
   PRIVACY_POLICY_UPDATED,
   PRIVACY_POLICY_SUPPORT_EMAIL,
   PRIVACY_SECTIONS
@@ -6271,7 +6272,8 @@ function NativeApp() {
             <ScrollView style={styles.legalModalBody} showsVerticalScrollIndicator={true}>
               {legalModalType === 'privacy' && (
                 <View style={styles.legalModalSection}>
-                  <Text style={styles.legalModalSectionHeading}>{PRIVACY_POLICY_UPDATED}</Text>
+                  <Text style={styles.legalModalSectionHeading}>{PRIVACY_POLICY_SUBTITLE}</Text>
+                  <Text style={styles.legalModalSectionBody}>{PRIVACY_POLICY_UPDATED}</Text>
                   <Text style={styles.legalModalSectionBody}>{PRIVACY_POLICY_SUPPORT_EMAIL}</Text>
                 </View>
               )}

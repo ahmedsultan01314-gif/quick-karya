@@ -52,29 +52,50 @@ export const DISCLAIMER_SECTIONS: LegalSection[] = [
   }
 ];
 
-export const PRIVACY_POLICY_TITLE = 'Privacy Policy — Quick Karya';
-export const PRIVACY_POLICY_UPDATED = 'Last updated: December 22, 2026';
-export const PRIVACY_POLICY_SUPPORT_EMAIL = 'Support Email: quickkaryasupport@gmail.com';
+export const PRIVACY_POLICY_TITLE = 'Privacy Policy';
+export const PRIVACY_POLICY_SUBTITLE = 'Quick Karya – Direct Artisan Call Directory';
+export const PRIVACY_POLICY_UPDATED = 'Effective Date: December 21, 2026 | Last Updated: December 22, 2026';
+export const PRIVACY_POLICY_SUPPORT_EMAIL = 'Email: quickkaryasupport@gmail.com';
 
 export const PRIVACY_SECTIONS: LegalSection[] = [
   {
-    heading: '1. Directory & Neutrality',
-    body: 'Quick Karya is a local service worker discovery directory. We charge zero commission, do not process in-app payments, and do not directly supervise workers. Profiles use the neutral label "Registered Worker" and do not imply paid verification or background checks.'
+    heading: 'Overview',
+    body: 'This Privacy Policy explains how Quick Karya ("we," "our," or "us") collects, uses, shares, and protects your information when you use the Quick Karya mobile application (package name: com.quickkarya.app) and related services. By using Quick Karya, you agree to the practices described in this policy.'
   },
   {
-    heading: '2. Information We Collect',
-    body: '- Account & Directory Info: Name, profile details, and service listings submitted by users.\n- Location (GPS): Used to filter and show nearby workers based on your service area.\n- Usage & Cache Data: App preferences, call/map action triggers, and temporary local caching to keep loading fast and stay within database quotas.'
+    heading: 'Directory & Neutrality',
+    body: 'Quick Karya is an independent local service worker discovery directory. We charge zero commission, do not process in-app payments, and do not directly supervise, employ, or dispatch workers. Profiles use the neutral label "Registered Worker" to indicate account registration only and do not imply paid verification, licensing, endorsement, or background check guarantees. Work scope, pricing, and safety precautions are agreed directly between parties.'
   },
   {
-    heading: '3. External Actions & Third-Party Services',
-    body: 'Directory data is hosted on infrastructure such as Firebase/Firestore. Tapping call, map, or external links opens outside apps governed by their own terms and your device settings.'
+    heading: '1. Information We Collect',
+    body: '• Account & Contact Info: Name, email address, and phone number (for direct calls).\n• Worker Profile Details: Trade/category, role, experience, city/state/pincode, and optional skills, rates, or portfolio/profile photos.\n• Location Data: Approximate/GPS location (when permitted) to show nearby listings; manual location entry is also supported.\n• App Activity & Local Cache: Inquiry/listing actions, preferences, dialer/map triggers, and temporary local caching/quota handling to reduce repeated database reads.'
   },
   {
-    heading: '4. Data Deletion & Support',
-    body: 'You can request account/data removal via the in-app "Delete My Account & Data" option or by emailing quickkaryasupport@gmail.com. Support and reports are reviewed within 1 week (often earlier).'
+    heading: '2. How We Use Information',
+    body: '• Display the local artisan directory and nearby search results.\n• Open your device\'s phone dialer for direct calls or map apps for directions.\n• Manage accounts, prevent spam/duplicate/fake listings, and handle support requests.'
   },
   {
-    heading: '5. Updates',
-    body: 'We may update this policy as Quick Karya changes, with the updated date shown above.'
+    heading: '3. Sharing, Calls & Third Parties',
+    body: '• Worker profiles and contact numbers are visible in the directory so users can call directly.\n• Phone calls go through your mobile carrier/dialer and are not recorded by Quick Karya.\n• We do not sell, rent, or trade personal data. Limited sharing occurs only with essential infrastructure providers (such as hosting/database) or when required by law.'
+  },
+  {
+    heading: '4. Security & Data Retention',
+    body: '• Data is transmitted over encrypted connections (HTTPS/TLS) with access controls, though no system can guarantee 100% security.\n• Information is retained while your account/listing is active or as needed for legal/compliance purposes.'
+  },
+  {
+    heading: '5. Account & Data Deletion',
+    body: '• You can update your profile or permanently remove your account and associated listing using "Delete My Account & Data" in Settings, or by emailing quickkaryasupport@gmail.com.\n• Deletion and support requests are typically reviewed within 1 week (often earlier).'
+  },
+  {
+    heading: '6. Device Permissions',
+    body: '• Location / GPS (optional if entered manually), Camera/Photos (optional for profile/portfolio), Phone/Dialer (for direct calls), and optional Notifications. You can manage these anytime in Android Settings.'
+  },
+  {
+    heading: '7. Children\'s Privacy & Policy Updates',
+    body: '• Quick Karya is not intended for children under 13.\n• When we update this policy, we revise the "Last Updated" date at the top and sync the web and in-app versions.'
+  },
+  {
+    heading: 'Contact',
+    body: 'Quick Karya (Sultan Ahamed)\nEmail: quickkaryasupport@gmail.com\nResponse Window: Within 1 week (often earlier)'
   }
 ];

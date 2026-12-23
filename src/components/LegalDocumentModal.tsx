@@ -6,6 +6,7 @@ import {
   TERMS_SECTIONS,
   DISCLAIMER_SECTIONS,
   PRIVACY_POLICY_TITLE,
+  PRIVACY_POLICY_SUBTITLE,
   PRIVACY_POLICY_UPDATED,
   PRIVACY_POLICY_SUPPORT_EMAIL,
   PRIVACY_SECTIONS
@@ -52,8 +53,8 @@ export const LegalDocumentModal: React.FC<LegalDocumentModalProps> = ({ docType,
             )}
             <div className="min-w-0">
               <h3 className="text-sm font-black tracking-tight truncate">{title}</h3>
-              <p className="text-[10px] text-amber-300 font-medium">
-                {isPrivacy ? PRIVACY_POLICY_UPDATED : `Quick Karya • Version ${LEGAL_CONSENT_VERSION}`}
+              <p className="text-[10px] text-amber-300 font-medium truncate">
+                {isPrivacy ? PRIVACY_POLICY_SUBTITLE : `Quick Karya • Version ${LEGAL_CONSENT_VERSION}`}
               </p>
             </div>
           </div>
