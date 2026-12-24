@@ -28,7 +28,6 @@ import {
   Lock
 } from 'lucide-react';
 import { LegalDocType } from '../data/legal';
-import { LegalDocumentModal } from './LegalDocumentModal';
 import {
   getCallHistory,
   addCallRecord,
@@ -64,6 +63,7 @@ interface SettingsViewProps {
   activeWorkerId?: string;
   activeWorkerProfile?: WorkerProfile | null;
   workers?: WorkerProfile[];
+  onOpenLegalDoc?: (docType: LegalDocType) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -77,13 +77,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   hasActiveWorkerProfile = false,
   activeWorkerId,
   activeWorkerProfile = null,
-  workers = []
+  workers = [],
+  onOpenLegalDoc
 }) => {
   const [pushNotifs, setPushNotifs] = useState(true);
   const [callAlerts, setCallAlerts] = useState(true);
   const [autoShareGps, setAutoShareGps] = useState(true);
   const [clearingCache, setClearingCache] = useState(false);
-  const [legalDocOpen, setLegalDocOpen] = useState<LegalDocType | null>(null);
   const [clearedNotice, setClearedNotice] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -878,7 +878,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setLegalDocOpen('terms')}
+            onClick={() => onOpenLegalDoc?.('terms')}
             className="w-full py-2.5 px-3 rounded-xl bg-gray-50 hover:bg-amber-50/70 border border-gray-200 text-xs font-bold text-[#001F3F] flex items-center justify-between cursor-pointer transition-all"
           >
             <span className="flex items-center gap-2">
@@ -890,7 +890,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setLegalDocOpen('disclaimer')}
+            onClick={() => onOpenLegalDoc?.('disclaimer')}
             className="w-full py-2.5 px-3 rounded-xl bg-gray-50 hover:bg-amber-50/70 border border-gray-200 text-xs font-bold text-[#001F3F] flex items-center justify-between cursor-pointer transition-all"
           >
             <span className="flex items-center gap-2">
@@ -903,7 +903,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             id="settings-privacy-policy-btn"
-            onClick={() => setLegalDocOpen('privacy')}
+            onClick={() => onOpenLegalDoc?.('privacy')}
             className="w-full py-2.5 px-3 rounded-xl bg-gray-50 hover:bg-amber-50/70 border border-gray-200 text-xs font-bold text-[#001F3F] flex items-center justify-between cursor-pointer transition-all"
           >
             <span className="flex items-center gap-2">
@@ -922,7 +922,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </p>
         </div>
       </div>
-      <LegalDocumentModal docType={legalDocOpen} onClose={() => setLegalDocOpen(null)} />
     </div>
   );
 };

@@ -20,7 +20,9 @@ import { ProfileView } from './components/ProfileView';
 import { RatingModal } from './components/RatingModal';
 import { WorkerDetailModal } from './components/WorkerDetailModal';
 import { SettingsView } from './components/SettingsView';
+import { LegalDocumentModal } from './components/LegalDocumentModal';
 import { NotificationToast } from './components/NotificationToast';
+import { LegalDocType } from './data/legal';
 import { CityCoord, KNOWN_LOCATIONS, scopeWorkersByArea } from './utils/geo';
 import {
   auth,
@@ -51,6 +53,7 @@ export default function App() {
   const [ratingWorker, setRatingWorker] = useState<WorkerProfile | null>(null);
   const [detailWorker, setDetailWorker] = useState<WorkerProfile | null>(null);
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
+  const [legalDocOpen, setLegalDocOpen] = useState<LegalDocType | null>(null);
 
   // Authentication State
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
@@ -304,6 +307,10 @@ export default function App() {
   // Handle browser back button smoothly for Web/PWA
   useEffect(() => {
     const handlePopState = () => {
+      if (legalDocOpen) {
+        setLegalDocOpen(null);
+        return;
+      }
       if (isLocationModalOpen) {
         setIsLocationModalOpen(false);
         return;
@@ -324,7 +331,7 @@ export default function App() {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [isLocationModalOpen, callingWorker, selectedCategory, activeTab]);
+  }, [legalDocOpen, isLocationModalOpen, callingWorker, selectedCategory, activeTab]);
 
   const handleSelectManualLocation = (loc: CityCoord) => {
     setUserLocation({
@@ -477,6 +484,7 @@ export default function App() {
               onWorkerRegistered={handleWorkerRegistered}
               onGoToWorkers={() => setActiveTab('home')}
               existingWorker={activeWorkerProfile}
+              onOpenLegalDoc={setLegalDocOpen}
             />
           )}
 
@@ -517,6 +525,7 @@ export default function App() {
               activeWorkerId={activeWorkerProfile?.workerId}
               activeWorkerProfile={activeWorkerProfile}
               workers={workers}
+              onOpenLegalDoc={setLegalDocOpen}
             />
           )}
         </main>
@@ -572,6 +581,7 @@ export default function App() {
               setActiveTab('home');
             }
           }}
+          onOpenLegalDoc={setLegalDocOpen}
         />
 
         {/* Worker Detailed Profile & Review List Modal */}
@@ -611,6 +621,9 @@ export default function App() {
             fetchWorkers();
           }}
         />
+
+        {/* Single Shared Legal & Privacy Policy Modal */}
+        <LegalDocumentModal docType={legalDocOpen} onClose={() => setLegalDocOpen(null)} />
 
         {/* Global In-App Activity & Local Notification Banner */}
         <NotificationToast />

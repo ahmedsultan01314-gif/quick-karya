@@ -2602,6 +2602,94 @@ function NativeApp() {
       ? workers.find((w) => w.phone.replace(/[^0-9]/g, '').slice(-10) === currentUser.phone.replace(/[^0-9]/g, '').slice(-10))?.photo
       : undefined);
 
+  const renderLegalModalContent = (isOverlay = false) => {
+    if (!legalModalType) return null;
+    const isTerms = legalModalType === 'terms';
+    const isPrivacy = legalModalType === 'privacy';
+    const sections = isTerms
+      ? TERMS_SECTIONS
+      : isPrivacy
+        ? PRIVACY_SECTIONS
+        : DISCLAIMER_SECTIONS;
+
+    return (
+      <View
+        style={[
+          styles.legalModalOverlay,
+          isOverlay && styles.legalModalOverlayAbsolute
+        ]}
+      >
+        <TouchableOpacity
+          activeOpacity={1}
+          style={StyleSheet.absoluteFill}
+          onPress={() => setLegalModalType(null)}
+        />
+        <View style={styles.legalModalCard}>
+          <View style={styles.legalModalHeader}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+              <Ionicons
+                name={
+                  isTerms
+                    ? 'document-text-outline'
+                    : isPrivacy
+                      ? 'lock-closed-outline'
+                      : 'shield-outline'
+                }
+                size={17}
+                color="#FFA500"
+              />
+              <Text style={styles.legalModalTitle} numberOfLines={1}>
+                {isTerms
+                  ? 'Terms & Conditions'
+                  : isPrivacy
+                    ? PRIVACY_POLICY_TITLE
+                    : 'Safety Disclaimer'}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => setLegalModalType(null)}
+              style={styles.legalModalCloseBtn}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Ionicons name="close" size={17} color="#FFD700" />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView
+            style={styles.legalModalBody}
+            contentContainerStyle={styles.legalModalBodyContent}
+            showsVerticalScrollIndicator={true}
+            nestedScrollEnabled={true}
+            bounces={true}
+          >
+            {isPrivacy && (
+              <View style={styles.legalModalSection}>
+                <Text style={styles.legalModalSectionHeading}>{PRIVACY_POLICY_SUBTITLE}</Text>
+                <Text style={styles.legalModalSectionBody}>{PRIVACY_POLICY_UPDATED}</Text>
+                <Text style={styles.legalModalSectionBody}>{PRIVACY_POLICY_SUPPORT_EMAIL}</Text>
+              </View>
+            )}
+            {sections.map((sec) => (
+              <View key={sec.heading} style={styles.legalModalSection}>
+                <Text style={styles.legalModalSectionHeading}>{sec.heading}</Text>
+                <Text style={styles.legalModalSectionBody}>{sec.body}</Text>
+              </View>
+            ))}
+          </ScrollView>
+
+          <View style={styles.legalModalFooter}>
+            <TouchableOpacity
+              style={styles.legalModalDoneBtn}
+              onPress={() => setLegalModalType(null)}
+            >
+              <Text style={styles.legalModalDoneBtnText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    );
+  };
+
   return (
     <SafeAreaProvider>
       <StatusBar style="light" backgroundColor="#001F3F" translucent={false} />
@@ -4789,6 +4877,10 @@ function NativeApp() {
         transparent={false}
         statusBarTranslucent={false}
         onRequestClose={() => {
+          if (legalModalType) {
+            setLegalModalType(null);
+            return;
+          }
           // Handled by hardware BackHandler
         }}
       >
@@ -5189,6 +5281,7 @@ function NativeApp() {
             )}
           </ScrollView>
 
+          {legalModalType !== null && renderLegalModalContent(true)}
         </SafeAreaView>
       </Modal>
 
@@ -6224,82 +6317,12 @@ function NativeApp() {
 
       {/* TERMS & CONDITIONS / SAFETY DISCLAIMER / PRIVACY POLICY MODAL */}
       <Modal
-        visible={legalModalType !== null}
+        visible={legalModalType !== null && !(isAuthModalOpen && !currentUser)}
         animationType="fade"
         transparent={true}
         onRequestClose={() => setLegalModalType(null)}
       >
-        <TouchableOpacity
-          activeOpacity={1}
-          style={styles.legalModalOverlay}
-          onPress={() => setLegalModalType(null)}
-        >
-          <TouchableOpacity
-            activeOpacity={1}
-            style={styles.legalModalCard}
-            onPress={() => {}}
-          >
-            <View style={styles.legalModalHeader}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                <Ionicons
-                  name={
-                    legalModalType === 'terms'
-                      ? 'document-text-outline'
-                      : legalModalType === 'privacy'
-                        ? 'lock-closed-outline'
-                        : 'shield-outline'
-                  }
-                  size={17}
-                  color="#FFA500"
-                />
-                <Text style={styles.legalModalTitle} numberOfLines={1}>
-                  {legalModalType === 'terms'
-                    ? 'Terms & Conditions'
-                    : legalModalType === 'privacy'
-                      ? PRIVACY_POLICY_TITLE
-                      : 'Safety Disclaimer'}
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => setLegalModalType(null)}
-                style={styles.legalModalCloseBtn}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <Ionicons name="close" size={17} color="#FFD700" />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView style={styles.legalModalBody} showsVerticalScrollIndicator={true}>
-              {legalModalType === 'privacy' && (
-                <View style={styles.legalModalSection}>
-                  <Text style={styles.legalModalSectionHeading}>{PRIVACY_POLICY_SUBTITLE}</Text>
-                  <Text style={styles.legalModalSectionBody}>{PRIVACY_POLICY_UPDATED}</Text>
-                  <Text style={styles.legalModalSectionBody}>{PRIVACY_POLICY_SUPPORT_EMAIL}</Text>
-                </View>
-              )}
-              {(legalModalType === 'terms'
-                ? TERMS_SECTIONS
-                : legalModalType === 'privacy'
-                  ? PRIVACY_SECTIONS
-                  : DISCLAIMER_SECTIONS
-              ).map((sec) => (
-                <View key={sec.heading} style={styles.legalModalSection}>
-                  <Text style={styles.legalModalSectionHeading}>{sec.heading}</Text>
-                  <Text style={styles.legalModalSectionBody}>{sec.body}</Text>
-                </View>
-              ))}
-            </ScrollView>
-
-            <View style={styles.legalModalFooter}>
-              <TouchableOpacity
-                style={styles.legalModalDoneBtn}
-                onPress={() => setLegalModalType(null)}
-              >
-                <Text style={styles.legalModalDoneBtnText}>Close</Text>
-              </TouchableOpacity>
-            </View>
-          </TouchableOpacity>
-        </TouchableOpacity>
+        {renderLegalModalContent(false)}
       </Modal>
     </SafeAreaView>
   </SafeAreaProvider>
@@ -9083,15 +9106,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 16
   },
+  legalModalOverlayAbsolute: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 100,
+    elevation: 20
+  },
   legalModalCard: {
     width: '100%',
     maxWidth: 420,
-    maxHeight: '80%',
+    maxHeight: '88%',
     backgroundColor: '#0B192C',
     borderRadius: 18,
     borderWidth: 1.5,
     borderColor: '#FFA500',
-    overflow: 'hidden'
+    overflow: 'hidden',
+    flexDirection: 'column'
   },
   legalModalHeader: {
     backgroundColor: '#001F3F',
@@ -9101,21 +9134,29 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(255, 165, 0, 0.3)',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between'
+    justifyContent: 'space-between',
+    flexShrink: 0
   },
   legalModalTitle: {
     color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '900'
+    fontWeight: '900',
+    flexShrink: 1
   },
   legalModalCloseBtn: {
     padding: 4,
     borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.1)'
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    flexShrink: 0
   },
   legalModalBody: {
+    flexShrink: 1,
+    flexGrow: 0
+  },
+  legalModalBodyContent: {
     paddingHorizontal: 14,
-    paddingVertical: 12
+    paddingTop: 12,
+    paddingBottom: 24
   },
   legalModalSection: {
     marginBottom: 12
@@ -9136,7 +9177,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderTopWidth: 1,
-    borderTopColor: '#0a2e5c'
+    borderTopColor: '#0a2e5c',
+    flexShrink: 0
   },
   legalModalDoneBtn: {
     backgroundColor: '#FFA500',

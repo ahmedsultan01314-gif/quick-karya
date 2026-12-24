@@ -27,20 +27,21 @@ import {
   isMockOrTestProfile
 } from '../firebase';
 import { LegalDocType, LEGAL_CONSENT_VERSION } from '../data/legal';
-import { LegalDocumentModal } from './LegalDocumentModal';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   onLoginSuccess: (user: AppUser, selectedRole: UserRole) => void;
   forceLogin?: boolean;
+  onOpenLegalDoc?: (docType: LegalDocType) => void;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
   onClose,
   onLoginSuccess,
-  forceLogin = true
+  forceLogin = true,
+  onOpenLegalDoc
 }) => {
   // Steps: 'google_sign_in' -> 'role_selection'
   const [step, setStep] = useState<'google_sign_in' | 'role_selection'>('google_sign_in');
@@ -50,7 +51,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [consentAccepted, setConsentAccepted] = useState(false);
-  const [legalDocOpen, setLegalDocOpen] = useState<LegalDocType | null>(null);
 
   // Dual auth states
   const [showEmailForm, setShowEmailForm] = useState(false);
@@ -574,7 +574,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="button"
                     onClick={(e) => {
                       e.preventDefault();
-                      setLegalDocOpen('terms');
+                      e.stopPropagation();
+                      onOpenLegalDoc?.('terms');
                     }}
                     className="font-bold text-[#001F3F] underline decoration-[#FFA500] underline-offset-2 cursor-pointer"
                   >
@@ -585,7 +586,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="button"
                     onClick={(e) => {
                       e.preventDefault();
-                      setLegalDocOpen('disclaimer');
+                      e.stopPropagation();
+                      onOpenLegalDoc?.('disclaimer');
                     }}
                     className="font-bold text-[#001F3F] underline decoration-[#FFA500] underline-offset-2 cursor-pointer"
                   >
@@ -596,7 +598,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="button"
                     onClick={(e) => {
                       e.preventDefault();
-                      setLegalDocOpen('privacy');
+                      e.stopPropagation();
+                      onOpenLegalDoc?.('privacy');
                     }}
                     className="font-bold text-[#001F3F] underline decoration-[#FFA500] underline-offset-2 cursor-pointer"
                   >
@@ -625,7 +628,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </p>
         </div>
       </div>
-      <LegalDocumentModal docType={legalDocOpen} onClose={() => setLegalDocOpen(null)} />
     </div>
   );
 };

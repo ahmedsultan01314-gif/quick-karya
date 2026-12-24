@@ -27,7 +27,6 @@ import { triggerRegistrationNotification } from '../utils/notifications';
 import { sanitizeWorkPhotos, saveWorkerToCloud } from '../firebase';
 import { getVehicleTypeForDriverSubRole, normalizeDriverSubRole } from '../utils/pricing';
 import { LegalDocType, LEGAL_CONSENT_VERSION } from '../data/legal';
-import { LegalDocumentModal } from './LegalDocumentModal';
 
 interface RegisterWorkerProps {
   userLocation: UserLocation;
@@ -35,6 +34,7 @@ interface RegisterWorkerProps {
   onWorkerRegistered: (worker: WorkerProfile) => void;
   onGoToWorkers: () => void;
   existingWorker?: WorkerProfile | null;
+  onOpenLegalDoc?: (docType: LegalDocType) => void;
 }
 
 export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
@@ -42,7 +42,8 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
   onRequestGps,
   onWorkerRegistered,
   onGoToWorkers,
-  existingWorker = null
+  existingWorker = null,
+  onOpenLegalDoc
 }) => {
   const [name, setName] = useState(existingWorker?.name || '');
   const [category, setCategory] = useState<ServiceCategory>(existingWorker?.category || 'Plumber');
@@ -70,7 +71,6 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
   const [consentAccepted, setConsentAccepted] = useState<boolean>(
     Boolean(existingWorker?.consentAcceptedAt)
   );
-  const [legalDocOpen, setLegalDocOpen] = useState<LegalDocType | null>(null);
 
   // Sync form when switching to Edit Artisan mode or from authenticated user session
   useEffect(() => {
@@ -876,7 +876,8 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
                 type="button"
                 onClick={(e) => {
                   e.preventDefault();
-                  setLegalDocOpen('terms');
+                  e.stopPropagation();
+                  onOpenLegalDoc?.('terms');
                 }}
                 className="font-bold text-[#001F3F] underline decoration-[#FFA500] underline-offset-2 hover:text-[#003366] cursor-pointer"
               >
@@ -887,7 +888,8 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
                 type="button"
                 onClick={(e) => {
                   e.preventDefault();
-                  setLegalDocOpen('disclaimer');
+                  e.stopPropagation();
+                  onOpenLegalDoc?.('disclaimer');
                 }}
                 className="font-bold text-[#001F3F] underline decoration-[#FFA500] underline-offset-2 hover:text-[#003366] cursor-pointer"
               >
@@ -898,7 +900,8 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
                 type="button"
                 onClick={(e) => {
                   e.preventDefault();
-                  setLegalDocOpen('privacy');
+                  e.stopPropagation();
+                  onOpenLegalDoc?.('privacy');
                 }}
                 className="font-bold text-[#001F3F] underline decoration-[#FFA500] underline-offset-2 hover:text-[#003366] cursor-pointer"
               >
@@ -1009,8 +1012,6 @@ export const RegisterWorker: React.FC<RegisterWorkerProps> = ({
           </div>
         </div>
       )}
-
-      <LegalDocumentModal docType={legalDocOpen} onClose={() => setLegalDocOpen(null)} />
     </div>
   );
 };
